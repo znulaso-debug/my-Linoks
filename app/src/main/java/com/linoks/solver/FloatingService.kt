@@ -41,6 +41,10 @@ class FloatingService : Service() {
     private val serviceScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private val mainHandler = Handler(Looper.getMainLooper())
 
+    @Volatile
+    private var latestBitmap: Bitmap? = null
+    private val bitmapLock = Any()
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -82,25 +86,46 @@ class FloatingService : Service() {
     }
 
     private fun setupVirtualDisplay() {
-        val wm = getSystemService(WINDOW_SERVICE) as WindowManager
-        val width: Int
-        val height: Int
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val bounds = wm.currentWindowMetrics.bounds
-            width = bounds.width()
-            height = bounds.height()
-        } else {
-            val metrics = resources.displayMetrics
-            width = metrics.widthPixels
-            height = metrics.heightPixels
-        }
+        val metrics = resources.displayMetrics
+        val width = metrics.widthPixels
+        val height = metrics.heightPixels
 
-        imageReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 3)
+        imageReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
+        imageReader?.setOnImageAvailableListener({ reader ->
+            val image = try { reader.acquireLatestImage() } catch (_: Exception) { null }
+            if (image != null) {
+                try {
+                    val plane = image.planes.first()
+                    val buffer = plane.buffer
+                    val pixelStride = plane.pixelStride
+                    val rowStride = plane.rowStride
+                    val rowPadding = rowStride - pixelStride * image.width
+
+                    val raw = Bitmap.createBitmap(
+                        image.width + rowPadding / pixelStride,
+                        image.height,
+                        Bitmap.Config.ARGB_8888
+                    )
+                    raw.copyPixelsFromBuffer(buffer)
+                    val clean = Bitmap.createBitmap(raw, 0, 0, image.width, image.height)
+                    if (raw != clean) raw.recycle()
+
+                    synchronized(bitmapLock) {
+                        latestBitmap?.recycle()
+                        latestBitmap = clean
+                    }
+                } catch (_: Exception) {
+                } finally {
+                    image.close()
+                }
+            }
+        }, mainHandler)
+
         virtualDisplay = mediaProjection?.createVirtualDisplay(
             "LinoksScreen",
             width,
             height,
-            resources.displayMetrics.densityDpi,
+            metrics.densityDpi,
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
             imageReader?.surface,
             null,
@@ -181,60 +206,29 @@ class FloatingService : Service() {
         hideAnswer()
 
         serviceScope.launch {
-            if (mediaProjection == null) {
+            delay(100)
+            val bitmapCopy: Bitmap? = synchronized(bitmapLock) {
+                latestBitmap?.copy(Bitmap.Config.ARGB_8888, false)
+            }
+
+            if (bitmapCopy == null) {
                 floatingView.stopLoading()
-                showAnswerTop("Немає доступу до екрана. Перезапусти Linoks.")
+                showAnswerTop("Екран ще не захоплено. Спробуй через секунду.")
                 return@launch
             }
 
-            var bitmap: Bitmap? = null
-            for (i in 0 until 20) {
-                floatingView.invalidate()
-                delay(60)
-                bitmap = withContext(Dispatchers.IO) { captureScreen() }
-                if (bitmap != null) break
-            }
-
-            if (bitmap == null) {
-                floatingView.stopLoading()
-                showAnswerTop("Екран не оновився. Спробуй трохи прокрутити сторінку.")
-                return@launch
-            }
-
-            val answer = withContext(Dispatchers.IO) { askGemini(bitmap) }
+            val answer = withContext(Dispatchers.IO) { askGemini(bitmapCopy) }
+            bitmapCopy.recycle()
             floatingView.stopLoading()
             showAnswerTop(answer)
         }
     }
 
-    private fun captureScreen(): Bitmap? {
-        return try {
-            val image = imageReader?.acquireLatestImage() ?: return null
-            val planes = image.planes
-            val buffer = planes[0].buffer
-            val pixelStride = planes[0].pixelStride
-            val rowStride = planes[0].rowStride
-            val rowPadding = rowStride - pixelStride * image.width
-
-            val rawBitmap = Bitmap.createBitmap(
-                image.width + rowPadding / pixelStride,
-                image.height,
-                Bitmap.Config.ARGB_8888
-            )
-            rawBitmap.copyPixelsFromBuffer(buffer)
-            image.close()
-
-            val cleanBitmap = Bitmap.createBitmap(rawBitmap, 0, 0, image.width, image.height)
-            if (rawBitmap != cleanBitmap) rawBitmap.recycle()
-            cleanBitmap
-        } catch (e: Exception) {
-            null
-        }
-    }
-
     private fun askGemini(bitmap: Bitmap): String {
-        val apiKey = getSharedPreferences("linoks_prefs", Context.MODE_PRIVATE).getString("api_key", "") ?: ""
-        if (apiKey.isEmpty()) return "Немає API ключа"
+        val prefs = getSharedPreferences("linoks_prefs", Context.MODE_PRIVATE)
+        val apiKey = prefs.getString("api_key", "") ?: ""
+        val isRu = prefs.getString("lang", "uk") == "ru"
+        if (apiKey.isEmpty()) return if (isRu) "Нет API ключа" else "Немає API ключа"
 
         return try {
             val targetW = (bitmap.width / 2).coerceAtLeast(360)
@@ -254,8 +248,12 @@ class FloatingService : Service() {
             conn.readTimeout = 15000
             conn.doOutput = true
 
-            val prompt = "Подивись на питання або тест на екрані. Дай максимально коротку і точну відповідь: тільки букву правильного варіанту (якщо це тест) або одне коротке речення. Без пояснень."
-            val body = JSONObject().apply {
+            val langRule = if (isRu) "Отвечай на русском языке." else "Відповідай українською мовою."
+            val prompt = "Подивись на завдання на екрані. Дай відповідь суворо за правилами без жодних зайвих слів і пояснень: " +
+"1) Якщо це тест із варіантами (A, B, C, D або А, Б, В, Г) — напиши у форматі 'Буква - Текст правильного варіанту'. " +
+"2) Якщо це математичний приклад або задача на обчислення — напиши тільки кінцеве число або результат. " +
+"3) Якщо це відкрите питання, де треба вписати відповідь — напиши тільки точну коротку відповідь. $langRule"
+val body = JSONObject().apply {
 put("contents", JSONArray().put(JSONObject().apply {
 put("parts", JSONArray().apply {
 put(JSONObject().put("text", prompt))
@@ -275,7 +273,7 @@ conn.errorStream?.bufferedReader()?.readText() ?: "HTTP $code"
 }
 val json = JSONObject(responseText)
 if (json.has("error")) {
-return "Помилка API: " + json.getJSONObject("error").optString("message", "Невідома помилка")
+return "Помилка API: " + json.getJSONObject("error").optString("message", "Помилка ключа")
 }
 json.getJSONArray("candidates")
 .getJSONObject(0)
@@ -291,9 +289,9 @@ json.getJSONArray("candidates")
 private fun showAnswerTop(text: String) {
 hideAnswer()
 val bg = GradientDrawable().apply {
-setColor(Color.parseColor("#F0121218"))
+setColor(Color.parseColor("#F212121A"))
 cornerRadius = 36f
-setStroke(3, Color.parseColor("#44FFFFFF"))
+setStroke(3, Color.parseColor("#668AB4F8"))
 }
 val tv = TextView(this).apply {
 this.text = text
@@ -315,6 +313,7 @@ y = 100
 }
 answerView = tv
 windowManager.addView(tv, params)
+mainHandler.postDelayed({ hideAnswer() }, 7000)
 }
 private fun hideAnswer() {
 answerView?.let {
@@ -331,6 +330,10 @@ try { windowManager.removeView(floatingView) } catch (_: Exception) {}
 }
 virtualDisplay?.release()
 mediaProjection?.stop()
+synchronized(bitmapLock) {
+latestBitmap?.recycle()
+latestBitmap = null
+}
 }
 inner class SquareBorderView(context: Context) : FrameLayout(context) {
 var showGeminiStar = false
