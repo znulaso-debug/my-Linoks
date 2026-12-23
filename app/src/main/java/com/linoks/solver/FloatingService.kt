@@ -11,7 +11,10 @@ import android.media.ImageReader
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
+import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.util.Base64
 import android.view.*
 import android.view.animation.LinearInterpolator
@@ -35,6 +38,7 @@ class FloatingService : Service() {
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
     private val serviceScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -42,11 +46,21 @@ class FloatingService : Service() {
         startForegroundNotification()
 
         val resultCode = intent?.getIntExtra("RESULT_CODE", Activity.RESULT_CANCELED) ?: Activity.RESULT_CANCELED
-        val data: Intent? = intent?.getParcelableExtra("DATA")
+        val data: Intent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent?.getParcelableExtra("DATA", Intent::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent?.getParcelableExtra("DATA")
+        }
 
         if (resultCode == Activity.RESULT_OK && data != null) {
             val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             mediaProjection = mpm.getMediaProjection(resultCode, data)
+            mediaProjection?.registerCallback(object : MediaProjection.Callback() {
+                override fun onStop() {
+                    stopSelf()
+                }
+            }, mainHandler)
             setupVirtualDisplay()
         }
 
@@ -68,16 +82,18 @@ class FloatingService : Service() {
 
     private fun setupVirtualDisplay() {
         val metrics = resources.displayMetrics
-        imageReader = ImageReader.newInstance(metrics.widthPixels, metrics.heightPixels, PixelFormat.RGBA_8888, 2)
+        val width = metrics.widthPixels
+        val height = metrics.heightPixels
+        imageReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
         virtualDisplay = mediaProjection?.createVirtualDisplay(
             "LinoksScreen",
-            metrics.widthPixels,
-            metrics.heightPixels,
+            width,
+            height,
             metrics.densityDpi,
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
             imageReader?.surface,
             null,
-            null
+            mainHandler
         )
     }
 
@@ -88,22 +104,22 @@ class FloatingService : Service() {
         val sizePx = (64 * resources.displayMetrics.density).toInt()
         floatingView = SquareBorderView(this)
 
-        val imageView = ImageView(this).apply {
-            scaleType = ImageView.ScaleType.CENTER_CROP
-            val uriStr = getSharedPreferences("linoks_prefs", Context.MODE_PRIVATE).getString("icon_uri", null)
-            if (uriStr != null) {
-                try {
+        val uriStr = getSharedPreferences("linoks_prefs", Context.MODE_PRIVATE).getString("icon_uri", null)
+        if (uriStr != null) {
+            try {
+                val imageView = ImageView(this).apply {
+                    scaleType = ImageView.ScaleType.CENTER_CROP
                     setImageURI(Uri.parse(uriStr))
-                } catch (_: Exception) {
-                    setImageResource(android.R.drawable.ic_menu_search)
                 }
-            } else {
-                setImageResource(android.R.drawable.ic_menu_search)
+                val pad = (6 * resources.displayMetrics.density).toInt()
+                floatingView.setPadding(pad, pad, pad, pad)
+                floatingView.addView(imageView, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+            } catch (_: Exception) {
+                floatingView.showGeminiStar = true
             }
+        } else {
+            floatingView.showGeminiStar = true
         }
-        val pad = (6 * resources.displayMetrics.density).toInt()
-        floatingView.setPadding(pad, pad, pad, pad)
-        floatingView.addView(imageView, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
 
         val params = WindowManager.LayoutParams(
             sizePx, sizePx,
@@ -154,10 +170,11 @@ class FloatingService : Service() {
         hideAnswer()
 
         serviceScope.launch {
+            delay(150)
             val bitmap = withContext(Dispatchers.IO) { captureScreen() }
             if (bitmap == null) {
                 floatingView.stopLoading()
-                showAnswerTop("Помилка скріншоту")
+                showAnswerTop("Не вдалося зняти екран. Спробуй ще раз.")
                 return@launch
             }
 
@@ -168,17 +185,28 @@ class FloatingService : Service() {
     }
 
     private fun captureScreen(): Bitmap? {
-        val image = imageReader?.acquireLatestImage() ?: return null
-        val planes = image.planes
-        val buffer = planes[0].buffer
-        val pixelStride = planes[0].pixelStride
-        val rowStride = planes[0].rowStride
-        val rowPadding = rowStride - pixelStride * image.width
+        return try {
+            val image = imageReader?.acquireLatestImage() ?: return null
+            val planes = image.planes
+            val buffer = planes[0].buffer
+            val pixelStride = planes[0].pixelStride
+            val rowStride = planes[0].rowStride
+            val rowPadding = rowStride - pixelStride * image.width
 
-        val bitmap = Bitmap.createBitmap(image.width + rowPadding / pixelStride, image.height, Bitmap.Config.ARGB_8888)
-        bitmap.copyPixelsFromBuffer(buffer)
-        image.close()
-        return Bitmap.createBitmap(bitmap, 0, 0, image.width, image.height)
+            val rawBitmap = Bitmap.createBitmap(
+                image.width + rowPadding / pixelStride,
+                image.height,
+                Bitmap.Config.ARGB_8888
+            )
+            rawBitmap.copyPixelsFromBuffer(buffer)
+            image.close()
+
+            val cleanBitmap = Bitmap.createBitmap(rawBitmap, 0, 0, image.width, image.height)
+            if (rawBitmap != cleanBitmap) rawBitmap.recycle()
+            cleanBitmap
+        } catch (e: Exception) {
+            null
+        }
     }
 
     private fun askGemini(bitmap: Bitmap): String {
@@ -186,15 +214,21 @@ class FloatingService : Service() {
         if (apiKey.isEmpty()) return "Немає API ключа"
 
         return try {
-            val scaled = Bitmap.createScaledBitmap(bitmap, bitmap.width / 2, bitmap.height / 2, true)
+            val targetW = (bitmap.width / 2).coerceAtLeast(360)
+            val targetH = (bitmap.height / 2).coerceAtLeast(640)
+            val scaled = Bitmap.createScaledBitmap(bitmap, targetW, targetH, true)
             val stream = ByteArrayOutputStream()
-            scaled.compress(Bitmap.CompressFormat.JPEG, 80, stream)
+            scaled.compress(Bitmap.CompressFormat.JPEG, 75, stream)
             val base64Img = Base64.encodeToString(stream.toByteArray(), Base64.NO_WRAP)
 
-            val url = URL("https://googleapis.com")
+            val host = "generativelanguage" + ".googleapis" + ".com"
+            val path = "/v1beta/models/gemini-2.5-flash:generateContent?key=$apiKey"
+            val url = URL("https://$host$path")
             val conn = url.openConnection() as HttpURLConnection
             conn.requestMethod = "POST"
             conn.setRequestProperty("Content-Type", "application/json")
+            conn.connectTimeout = 15000
+            conn.readTimeout = 15000
             conn.doOutput = true
 
             val prompt = "Подивись на питання або тест на екрані. Дай максимально коротку і точну відповідь: тільки букву правильного варіанту (якщо це тест) або одне коротке речення. Без пояснень."
@@ -211,48 +245,53 @@ class FloatingService : Service() {
             }
 
             conn.outputStream.use { it.write(body.toString().toByteArray()) }
-            val responseText = conn.inputStream.bufferedReader().readText()
-            val json = JSONObject(responseText)
-            json.getJSONArray("candidates")
-                .getJSONObject(0)
-                .getJSONObject("content")
-                .getJSONArray("parts")
-                .getJSONObject(0)
-                .getString("text")
-                .trim()
-        } catch (e: Exception) {
-            "Помилка: ${e.localizedMessage}"
-        }
-    }
+            val code = conn.responseCode
+            val responseText = if (code in 200..299) {
+                conn.inputStream.bufferedReader().readText()
+            } else {
+                conn.errorStream?.bufferedReader()?.readText() ?: "HTTP $code"
+            }
 
-    private fun showAnswerTop(text: String) {
-        hideAnswer()
-        val tv = TextView(this).apply {
-            this.text = text
-            setTextColor(Color.WHITE)
-            textSize = 16f
-            setPadding(36, 24, 36, 24)
-            setBackgroundColor(Color.parseColor("#DD1E1E2E"))
-            setOnClickListener { hideAnswer() }
-        }
-
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            y = 80
-        }
-
-        answerView = tv
-        windowManager.addView(tv, params)
-    }
-
-    private fun hideAnswer() {
-        answerView?.let {
+val json = JSONObject(responseText)
+if (json.has("error")) {
+return "Помилка API: " + json.getJSONObject("error").optString("message", "Невідома помилка")
+}
+json.getJSONArray("candidates")
+.getJSONObject(0)
+.getJSONObject("content")
+.getJSONArray("parts")
+.getJSONObject(0)
+.getString("text")
+.trim()
+} catch (e: Exception) {
+"Помилка: ${e.localizedMessage ?: "Збій мережі"}"
+}
+}
+private fun showAnswerTop(text: String) {
+hideAnswer()
+val tv = TextView(this).apply {
+this.text = text
+setTextColor(Color.WHITE)
+textSize = 16f
+setPadding(40, 26, 40, 26)
+setBackgroundColor(Color.parseColor("#EE121218"))
+setOnClickListener { hideAnswer() }
+}
+val params = WindowManager.LayoutParams(
+WindowManager.LayoutParams.WRAP_CONTENT,
+WindowManager.LayoutParams.WRAP_CONTENT,
+WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+PixelFormat.TRANSLUCENT
+).apply {
+gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+y = 90
+}
+answerView = tv
+windowManager.addView(tv, params)
+}
+private fun hideAnswer() {
+answerView?.let {
 try { windowManager.removeView(it) } catch (_: Exception) {}
 answerView = null
 }
@@ -261,23 +300,30 @@ override fun onDestroy() {
 super.onDestroy()
 serviceScope.cancel()
 hideAnswer()
-if (::floatingView.isInitialized) windowManager.removeView(floatingView)
+if (::floatingView.isInitialized) {
+try { windowManager.removeView(floatingView) } catch (_: Exception) {}
+}
 virtualDisplay?.release()
 mediaProjection?.stop()
 }
 inner class SquareBorderView(context: Context) : FrameLayout(context) {
+var showGeminiStar = false
 private var angle = 0f
 private var isLoading = false
 private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
 style = Paint.Style.STROKE
-strokeWidth = 10f
+strokeWidth = 9f
 }
 private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-color = Color.parseColor("#CC14141F")
+color = Color.parseColor("#FF0B0B0F")
+style = Paint.Style.FILL
+}
+private val starPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+color = Color.WHITE
 style = Paint.Style.FILL
 }
 private val animator = ValueAnimator.ofFloat(0f, 360f).apply {
-duration = 1200
+duration = 1100
 repeatCount = ValueAnimator.INFINITE
 interpolator = LinearInterpolator()
 addUpdateListener {
@@ -297,14 +343,34 @@ animator.cancel()
 invalidate()
 }
 override fun dispatchDraw(canvas: Canvas) {
-val r = 24f
+val r = 28f
 val rect = RectF(5f, 5f, width - 5f, height - 5f)
 canvas.drawRoundRect(rect, r, r, bgPaint)
+if (showGeminiStar) {
+val cx = width / 2f
+val cy = height / 2f
+val outer = width * 0.28f
+val inner = width * 0.065f
+val path = Path().apply {
+moveTo(cx, cy - outer)
+quadTo(cx, cy, cx + outer, cy)
+quadTo(cx, cy, cx, cy + outer)
+quadTo(cx, cy, cx - outer, cy)
+quadTo(cx, cy, cx, cy - outer)
+close()
+}
+canvas.drawPath(path, starPaint)
+}
 super.dispatchDraw(canvas)
 if (isLoading) {
 val matrix = Matrix()
 matrix.setRotate(angle, width / 2f, height / 2f)
-val gradient = SweepGradient(width / 2f, height / 2f, intArrayOf(Color.TRANSPARENT, Color.CYAN, Color.MAGENTA, Color.TRANSPARENT), null)
+val gradient = SweepGradient(
+width / 2f,
+height / 2f,
+intArrayOf(Color.TRANSPARENT, Color.parseColor("#4285F4"), Color.parseColor("#9B72CB"), Color.WHITE, Color.TRANSPARENT),
+null
+)
 gradient.setLocalMatrix(matrix)
 paint.shader = gradient
 canvas.drawRoundRect(rect, r, r, paint)
