@@ -23,17 +23,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var subStatusText: TextView
     private var isRu = false
 
-    private val pickImageLauncher = registerForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
-        if (uri != null) {
-            try {
-                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            } catch (_: Exception) {}
-            getSharedPreferences("linoks_prefs", Context.MODE_PRIVATE)
-                .edit().putString("icon_uri", uri.toString()).apply()
-            Toast.makeText(this, if (isRu) "Картинка сохранена!" else "Картинку збережено!", Toast.LENGTH_SHORT).show()
-        }
-    }
-
     private val screenCaptureLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK && result.data != null) {
             val intent = Intent(this, FloatingService::class.java).apply {
@@ -169,7 +158,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         apiKeyInput = EditText(this).apply {
-            hint = "AIzaSy..."
+            hint = "AQ.Ab8RN6... / AIzaSy..."
             setHintTextColor(Color.parseColor("#66FFFFFF"))
             setTextColor(Color.WHITE)
             setText(prefs.getString("api_key", ""))
@@ -200,17 +189,6 @@ class MainActivity : AppCompatActivity() {
         keyCard.addView(howToKeyBtn)
         root.addView(keyCard)
 
-        val btnPickIcon = TextView(this).apply {
-            text = if (isRu) "🖼 Выбрать свою картинку (или ромб Gemini)" else "🖼 Вибрати свою картинку (або ромб Gemini)"
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-            textSize = 15f
-            setPadding(32, 32, 32, 32)
-            background = makeCardBg("#161622")
-            setOnClickListener { pickImageLauncher.launch("image/*") }
-        }
-        root.addView(btnPickIcon, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = 28 })
-
         val btnStart = TextView(this).apply {
             text = if (isRu) "▶ ЗАПУСТИТЬ LINOKS" else "▶ ЗАПУСТИТИ LINOKS"
             setTextColor(Color.BLACK)
@@ -234,24 +212,26 @@ class MainActivity : AppCompatActivity() {
                 prefs.edit().putString("api_key", key).apply()
 
                 if (!Settings.canDrawOverlays(this@MainActivity)) {
-val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
-startActivity(intent)
-Toast.makeText(this@MainActivity, if (isRu) "Разрешите показ поверх окон" else "Дозвольте показ поверх вікон", Toast.LENGTH_LONG).show()
-return@setOnClickListener
-}
-val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-screenCaptureLauncher.launch(mpm.createScreenCaptureIntent())
-}
-}
-root.addView(btnStart, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = 28 })
-val btnStop = TextView(this).apply {
-text = if (isRu) "⏹ Остановить квадратик" else "⏹ Зупинити квадратик"
-setTextColor(Color.parseColor("#F28B82"))
-gravity = Gravity.CENTER
-textSize = 15f
-setPadding(32, 28, 32, 28)
-background = makeCardBg("#1A1215", "#44F28B82", 28f)
-setOnClickListener {
+                    val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
+                    startActivity(intent)
+                    Toast.makeText(this@MainActivity, if (isRu) "Разрешите показ поверх окон" else "Дозвольте показ поверх вікон", Toast.LENGTH_LONG).show()
+                    return@setOnClickListener
+                }
+
+                val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                screenCaptureLauncher.launch(mpm.createScreenCaptureIntent())
+            }
+        }
+        root.addView(btnStart, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = 28 })
+
+        val btnStop = TextView(this).apply {
+            text = if (isRu) "⏹ Остановить квадратик" else "⏹ Зупинити квадратик"
+            setTextColor(Color.parseColor("#F28B82"))
+            gravity = Gravity.CENTER
+            textSize = 15f
+            setPadding(32, 28, 32, 28)
+            background = makeCardBg("#1A1215", "#44F28B82", 28f)
+            setOnClickListener {
 stopService(Intent(this@MainActivity, FloatingService::class.java))
 Toast.makeText(this@MainActivity, if (isRu) "Остановлено" else "Зупинено", Toast.LENGTH_SHORT).show()
 }
