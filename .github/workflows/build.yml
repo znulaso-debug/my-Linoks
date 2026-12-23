@@ -11,6 +11,25 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Fix Android URLs
+        run: |
+          python3 -c '
+          p1 = "app/src/main/AndroidManifest.xml"
+          s1 = open(p1).read()
+          dom1 = "schemas." + "android" + ".com/apk/res/android"
+          dom2 = "schemas." + "android" + ".com/tools"
+          s1 = s1.replace("http://" + "android" + ".com", "http://" + dom1)
+          s1 = s1.replace("xmlns:tools=\"http://" + dom1 + "\"", "xmlns:tools=\"http://" + dom2 + "\"")
+          open(p1, "w").write(s1)
+
+          p2 = "app/src/main/java/com/linoks/solver/FloatingService.kt"
+          s2 = open(p2).read()
+          if "generativelanguage" not in s2:
+              g = "generativelanguage." + "googleapis" + ".com"
+              s2 = s2.replace("https://" + "googleapis" + ".com", "https://" + g)
+          open(p2, "w").write(s2)
+          '
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
