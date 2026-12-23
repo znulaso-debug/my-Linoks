@@ -11,7 +11,6 @@ import android.hardware.display.VirtualDisplay
 import android.media.ImageReader
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
-import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -20,7 +19,6 @@ import android.util.Base64
 import android.view.*
 import android.view.animation.LinearInterpolator
 import android.widget.FrameLayout
-import android.widget.ImageView
 import android.widget.TextView
 import kotlinx.coroutines.*
 import org.json.JSONArray
@@ -140,23 +138,6 @@ class FloatingService : Service() {
         val sizePx = (64 * resources.displayMetrics.density).toInt()
         floatingView = SquareBorderView(this)
 
-        val uriStr = getSharedPreferences("linoks_prefs", Context.MODE_PRIVATE).getString("icon_uri", null)
-        if (uriStr != null) {
-            try {
-                val imageView = ImageView(this).apply {
-                    scaleType = ImageView.ScaleType.CENTER_CROP
-                    setImageURI(Uri.parse(uriStr))
-                }
-                val pad = (6 * resources.displayMetrics.density).toInt()
-                floatingView.setPadding(pad, pad, pad, pad)
-                floatingView.addView(imageView, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
-            } catch (_: Exception) {
-                floatingView.showGeminiStar = true
-            }
-        } else {
-            floatingView.showGeminiStar = true
-        }
-
         val params = WindowManager.LayoutParams(
             sizePx, sizePx,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
@@ -239,7 +220,7 @@ class FloatingService : Service() {
             val base64Img = Base64.encodeToString(stream.toByteArray(), Base64.NO_WRAP)
 
             val host = "generativelanguage" + ".googleapis" + ".com"
-            val path = "/v1beta/models/gemini-2.5-flash:generateContent?key=$apiKey"
+            val path = "/v1beta/models/gemini-3.5-flash-lite:generateContent?key=$apiKey"
             val url = URL("https://$host$path")
             val conn = url.openConnection() as HttpURLConnection
             conn.requestMethod = "POST"
@@ -250,16 +231,17 @@ class FloatingService : Service() {
 
             val langRule = if (isRu) "Отвечай на русском языке." else "Відповідай українською мовою."
             val prompt = "Подивись на завдання на екрані. Дай відповідь суворо за правилами без жодних зайвих слів і пояснень: " +
-"1) Якщо це тест із варіантами (A, B, C, D або А, Б, В, Г) — напиши у форматі 'Буква - Текст правильного варіанту'. " +
-"2) Якщо це математичний приклад або задача на обчислення — напиши тільки кінцеве число або результат. " +
-"3) Якщо це відкрите питання, де треба вписати відповідь — напиши тільки точну коротку відповідь. $langRule"
-val body = JSONObject().apply {
-put("contents", JSONArray().put(JSONObject().apply {
-put("parts", JSONArray().apply {
-put(JSONObject().put("text", prompt))
-put(JSONObject().put("inline_data", JSONObject().apply {
-put("mime_type", "image/jpeg")
-put("data", base64Img)
+                    "1) Якщо це тест із варіантами відповіді — перепиши ТОЧНО ту саму літеру (не замінюй латинські A, B, C, D на кириличні А, Б, В, Г і навпаки!) у форматі 'Буква - Текст правильного варіанту' (наприклад: D - Індекс або Г - Індекс). " +
+                    "2) Якщо це математичний приклад або задача на обчислення — напиши тільки кінцеве число або результат (наприклад: 4). " +
+                    "3) Якщо це відкрите питання, де треба вписати відповідь — напиши тільки точну коротку відповідь. $langRule"
+
+            val body = JSONObject().apply {
+                put("contents", JSONArray().put(JSONObject().apply {
+                    put("parts", JSONArray().apply {
+                        put(JSONObject().put("text", prompt))
+                        put(JSONObject().put("inline_data", JSONObject().apply {
+                            put("mime_type", "image/jpeg")
+                            put("data", base64Img)
 }))
 })
 }))
@@ -336,7 +318,6 @@ latestBitmap = null
 }
 }
 inner class SquareBorderView(context: Context) : FrameLayout(context) {
-var showGeminiStar = false
 private var angle = 0f
 private var isLoading = false
 private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -375,7 +356,6 @@ override fun dispatchDraw(canvas: Canvas) {
 val r = 28f
 val rect = RectF(5f, 5f, width - 5f, height - 5f)
 canvas.drawRoundRect(rect, r, r, bgPaint)
-if (showGeminiStar) {
 val cx = width / 2f
 val cy = height / 2f
 val outer = width * 0.28f
@@ -388,7 +368,6 @@ quadTo(cx, cy, cx, cy - outer)
 close()
 }
 canvas.drawPath(path, starPaint)
-}
 super.dispatchDraw(canvas)
 if (isLoading) {
 val matrix = Matrix()
