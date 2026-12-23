@@ -11,6 +11,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Set App Icon
+        run: |
+          mkdir -p app/src/main/res/mipmap-xxxhdpi
+          IMG=$(ls *.jpg *.jpeg *.png *.webp 2>/dev/null | head -n 1)
+          if [ -n "$IMG" ]; then cp "$IMG" app/src/main/res/mipmap-xxxhdpi/ic_launcher.png; fi
+
       - name: Fix Android URLs
         run: |
           python3 -c '
