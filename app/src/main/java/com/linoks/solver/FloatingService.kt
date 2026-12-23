@@ -5,6 +5,7 @@ import android.app.*
 import android.content.Context
 import android.content.Intent
 import android.graphics.*
+import android.graphics.drawable.GradientDrawable
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.ImageReader
@@ -81,15 +82,25 @@ class FloatingService : Service() {
     }
 
     private fun setupVirtualDisplay() {
-        val metrics = resources.displayMetrics
-        val width = metrics.widthPixels
-        val height = metrics.heightPixels
-        imageReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
+        val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+        val width: Int
+        val height: Int
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val bounds = wm.currentWindowMetrics.bounds
+            width = bounds.width()
+            height = bounds.height()
+        } else {
+            val metrics = resources.displayMetrics
+            width = metrics.widthPixels
+            height = metrics.heightPixels
+        }
+
+        imageReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 3)
         virtualDisplay = mediaProjection?.createVirtualDisplay(
             "LinoksScreen",
             width,
             height,
-            metrics.densityDpi,
+            resources.displayMetrics.densityDpi,
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
             imageReader?.surface,
             null,
@@ -170,11 +181,23 @@ class FloatingService : Service() {
         hideAnswer()
 
         serviceScope.launch {
-            delay(150)
-            val bitmap = withContext(Dispatchers.IO) { captureScreen() }
+            if (mediaProjection == null) {
+                floatingView.stopLoading()
+                showAnswerTop("Немає доступу до екрана. Перезапусти Linoks.")
+                return@launch
+            }
+
+            var bitmap: Bitmap? = null
+            for (i in 0 until 20) {
+                floatingView.invalidate()
+                delay(60)
+                bitmap = withContext(Dispatchers.IO) { captureScreen() }
+                if (bitmap != null) break
+            }
+
             if (bitmap == null) {
                 floatingView.stopLoading()
-                showAnswerTop("Не вдалося зняти екран. Спробуй ще раз.")
+                showAnswerTop("Екран не оновився. Спробуй трохи прокрутити сторінку.")
                 return@launch
             }
 
@@ -233,25 +256,23 @@ class FloatingService : Service() {
 
             val prompt = "Подивись на питання або тест на екрані. Дай максимально коротку і точну відповідь: тільки букву правильного варіанту (якщо це тест) або одне коротке речення. Без пояснень."
             val body = JSONObject().apply {
-                put("contents", JSONArray().put(JSONObject().apply {
-                    put("parts", JSONArray().apply {
-                        put(JSONObject().put("text", prompt))
-                        put(JSONObject().put("inline_data", JSONObject().apply {
-                            put("mime_type", "image/jpeg")
-                            put("data", base64Img)
-                        }))
-                    })
-                }))
-            }
-
-            conn.outputStream.use { it.write(body.toString().toByteArray()) }
-            val code = conn.responseCode
-            val responseText = if (code in 200..299) {
-                conn.inputStream.bufferedReader().readText()
-            } else {
-                conn.errorStream?.bufferedReader()?.readText() ?: "HTTP $code"
-            }
-
+put("contents", JSONArray().put(JSONObject().apply {
+put("parts", JSONArray().apply {
+put(JSONObject().put("text", prompt))
+put(JSONObject().put("inline_data", JSONObject().apply {
+put("mime_type", "image/jpeg")
+put("data", base64Img)
+}))
+})
+}))
+}
+conn.outputStream.use { it.write(body.toString().toByteArray()) }
+val code = conn.responseCode
+val responseText = if (code in 200..299) {
+conn.inputStream.bufferedReader().readText()
+} else {
+conn.errorStream?.bufferedReader()?.readText() ?: "HTTP $code"
+}
 val json = JSONObject(responseText)
 if (json.has("error")) {
 return "Помилка API: " + json.getJSONObject("error").optString("message", "Невідома помилка")
@@ -269,12 +290,17 @@ json.getJSONArray("candidates")
 }
 private fun showAnswerTop(text: String) {
 hideAnswer()
+val bg = GradientDrawable().apply {
+setColor(Color.parseColor("#F0121218"))
+cornerRadius = 36f
+setStroke(3, Color.parseColor("#44FFFFFF"))
+}
 val tv = TextView(this).apply {
 this.text = text
 setTextColor(Color.WHITE)
 textSize = 16f
-setPadding(40, 26, 40, 26)
-setBackgroundColor(Color.parseColor("#EE121218"))
+setPadding(48, 28, 48, 28)
+background = bg
 setOnClickListener { hideAnswer() }
 }
 val params = WindowManager.LayoutParams(
@@ -285,7 +311,7 @@ WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
 PixelFormat.TRANSLUCENT
 ).apply {
 gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-y = 90
+y = 100
 }
 answerView = tv
 windowManager.addView(tv, params)
@@ -350,7 +376,6 @@ if (showGeminiStar) {
 val cx = width / 2f
 val cy = height / 2f
 val outer = width * 0.28f
-val inner = width * 0.065f
 val path = Path().apply {
 moveTo(cx, cy - outer)
 quadTo(cx, cy, cx + outer, cy)
