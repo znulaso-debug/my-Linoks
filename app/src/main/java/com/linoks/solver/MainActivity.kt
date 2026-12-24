@@ -3,14 +3,14 @@ package com.linoks.solver
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
-import android.graphics.Color
-import android.graphics.Typeface
+import android.graphics.*
 import android.graphics.drawable.GradientDrawable
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
 import android.view.Gravity
+import android.view.View
 import android.widget.*
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
@@ -36,22 +36,44 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.statusBarColor = Color.parseColor("#050508")
+        window.navigationBarColor = Color.parseColor("#050508")
         val prefs = getSharedPreferences("linoks_prefs", Context.MODE_PRIVATE)
         isRu = prefs.getString("lang", "uk") == "ru"
-        renderUI()
+        renderSolverUI()
     }
 
-    private fun makeCardBg(colorHex: String, strokeHex: String = "#22FFFFFF", radius: Float = 36f): GradientDrawable {
+    private fun glassCard(
+        fillHex: String = "#141622",
+        strokeHex: String = "#26FFFFFF",
+        radiusDp: Float = 24f
+    ): GradientDrawable {
+        val d = resources.displayMetrics.density
         return GradientDrawable().apply {
-            setColor(Color.parseColor(colorHex))
-            cornerRadius = radius
-            setStroke(2, Color.parseColor(strokeHex))
+            setColor(Color.parseColor(fillHex))
+            cornerRadius = radiusDp * d
+            setStroke((1.2f * d).toInt(), Color.parseColor(strokeHex))
+        }
+    }
+
+    private fun gradientBtn(
+        startHex: String,
+        endHex: String,
+        radiusDp: Float = 24f
+    ): GradientDrawable {
+        val d = resources.displayMetrics.density
+        return GradientDrawable(
+            GradientDrawable.Orientation.TL_BR,
+            intArrayOf(Color.parseColor(startHex), Color.parseColor(endHex))
+        ).apply {
+            cornerRadius = radiusDp * d
         }
     }
 
     private fun showSettingsDialog() {
         val prefs = getSharedPreferences("linoks_prefs", Context.MODE_PRIVATE)
         val currentHex = prefs.getString("square_bg_color", "#FF0B0B0F") ?: "#FF0B0B0F"
+        val d = resources.displayMetrics.density
 
         val colors = listOf(
             Triple("#FF0B0B0F", if (isRu) "Чёрный (стандарт)" else "Чорний (стандарт)", "#FFFFFF"),
@@ -63,15 +85,14 @@ class MainActivity : AppCompatActivity() {
 
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(48, 36, 48, 24)
-            setBackgroundColor(Color.parseColor("#12121A"))
+            setPadding((22 * d).toInt(), (18 * d).toInt(), (22 * d).toInt(), (12 * d).toInt())
         }
 
         val subtitle = TextView(this).apply {
-            text = if (isRu) "Цвет фона квадратика:" else "Колір фону квадратика:"
-            setTextColor(Color.parseColor("#CCFFFFFF"))
-            textSize = 15f
-            setPadding(0, 0, 0, 24)
+            text = if (isRu) "Цвет плавающего квадратика:" else "Колір плаваючого квадратика:"
+            setTextColor(Color.parseColor("#B3FFFFFF"))
+            textSize = 14f
+            setPadding(0, 0, 0, (14 * d).toInt())
         }
         container.addView(subtitle)
 
@@ -84,18 +105,18 @@ class MainActivity : AppCompatActivity() {
         for ((hex, name, textHex) in colors) {
             val isSelected = currentHex.equals(hex, ignoreCase = true)
             val btn = TextView(this).apply {
-                text = if (isSelected) "✓  $name" else name
+                text = if (isSelected) "✓   $name" else "      $name"
                 setTextColor(Color.parseColor(textHex))
                 textSize = 15f
                 typeface = Typeface.DEFAULT_BOLD
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(36, 26, 36, 26)
-                background = makeCardBg(hex, if (isSelected) "#FF8AB4F8" else "#44FFFFFF", 24f)
+                setPadding((18 * d).toInt(), (14 * d).toInt(), (18 * d).toInt(), (14 * d).toInt())
+                background = glassCard(hex, if (isSelected) "#FF6C8EFF" else "#33FFFFFF", 16f)
                 setOnClickListener {
                     prefs.edit().putString("square_bg_color", hex).apply()
                     Toast.makeText(
                         this@MainActivity,
-                        if (isRu) "Цвет квадратика обновлён!" else "Колір квадратика оновлено!",
+                        if (isRu) "Цвет обновлён!" else "Колір оновлено!",
                         Toast.LENGTH_SHORT
                     ).show()
                     dialog.dismiss()
@@ -104,154 +125,255 @@ class MainActivity : AppCompatActivity() {
             val lp = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = 18 }
+            ).apply { bottomMargin = (10 * d).toInt() }
             container.addView(btn, lp)
         }
 
         dialog.show()
-        dialog.window?.setBackgroundDrawable(makeCardBg("#12121A", "#33FFFFFF", 36f))
+        dialog.window?.setBackgroundDrawable(glassCard("#121420", "#33FFFFFF", 24f))
     }
 
-    private fun renderUI() {
+    private fun renderSolverUI() {
         val prefs = getSharedPreferences("linoks_prefs", Context.MODE_PRIVATE)
+        val d = resources.displayMetrics.density
+
+        val rootFrame = FrameLayout(this).apply {
+            setBackgroundColor(Color.parseColor("#050508"))
+        }
+
+        // Фонове неонове сяйво зверху як у Solver
+        val topGlow = View(this).apply {
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(
+                    Color.parseColor("#384285F4"),
+                    Color.parseColor("#189B72CB"),
+                    Color.TRANSPARENT
+                )
+            )
+        }
+        rootFrame.addView(topGlow, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            (280 * d).toInt()
+        ))
+
         val scroll = ScrollView(this).apply {
-            setBackgroundColor(Color.parseColor("#09090D"))
+            isFillViewport = true
         }
 
-        val root = LinearLayout(this).apply {
+        val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(48, 70, 48, 60)
+            setPadding((22 * d).toInt(), (28 * d).toInt(), (22 * d).toInt(), (28 * d).toInt())
         }
 
-        val header = LinearLayout(this).apply {
+        // Верхня панель: логотип + бейдж + перемикач мови
+        val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
 
-        val title = TextView(this).apply {
-            text = "✦ LINOKS"
-            setTextColor(Color.WHITE)
-            textSize = 26f
-            typeface = Typeface.DEFAULT_BOLD
+        val brandBox = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
 
-        val langBtn = TextView(this).apply {
-            text = if (isRu) "🌐 РУС" else "🌐 УКР"
-            setTextColor(Color.parseColor("#8AB4F8"))
-            textSize = 14f
+        val logoTitle = TextView(this).apply {
+            text = "✦ Linoks"
+            setTextColor(Color.WHITE)
+            textSize = 24f
             typeface = Typeface.DEFAULT_BOLD
-            setPadding(30, 16, 30, 16)
-            background = makeCardBg("#161622", "#448AB4F8", 24f)
+        }
+
+        val aiBadge = TextView(this).apply {
+            text = "AI"
+            setTextColor(Color.parseColor("#8AB4F8"))
+            textSize = 11f
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding((8 * d).toInt(), (3 * d).toInt(), (8 * d).toInt(), (3 * d).toInt())
+            background = glassCard("#224285F4", "#554285F4", 10f)
+        }
+
+        brandBox.addView(logoTitle)
+        brandBox.addView(aiBadge, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { leftMargin = (8 * d).toInt() })
+
+        val langBtn = TextView(this).apply {
+            text = if (isRu) "РУС" else "УКР"
+            setTextColor(Color.WHITE)
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding((14 * d).toInt(), (8 * d).toInt(), (14 * d).toInt(), (8 * d).toInt())
+            background = glassCard("#181B2A", "#33FFFFFF", 14f)
             setOnClickListener {
                 isRu = !isRu
                 prefs.edit().putString("lang", if (isRu) "ru" else "uk").apply()
-                renderUI()
-            }
-        }
-        header.addView(title)
-        header.addView(langBtn)
-        root.addView(header)
-
-        val keyCard = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(36, 32, 36, 32)
-            background = makeCardBg("#12121A")
-        }
-
-        val keyLabel = TextView(this).apply {
-            text = "Google Gemini API Ключ"
-            setTextColor(Color.WHITE)
-            textSize = 16f
-            typeface = Typeface.DEFAULT_BOLD
-        }
-
-        apiKeyInput = EditText(this).apply {
-            hint = "AQ.Ab8RN6... / AIzaSy..."
-            setHintTextColor(Color.parseColor("#66FFFFFF"))
-            setTextColor(Color.WHITE)
-            setText(prefs.getString("api_key", ""))
-            setPadding(28, 24, 28, 24)
-            background = makeCardBg("#1A1A26", "#33FFFFFF", 24f)
-        }
-
-        val siteName = "aistudio.google" + ".com"
-        val howToKeyBtn = TextView(this).apply {
-            text = if (isRu) "❓ Где бесплатно взять ключ (1 мин)" else "❓ Де безкоштовно взяти ключ (1 хв)"
-            setTextColor(Color.parseColor("#8AB4F8"))
-            textSize = 13f
-            setPadding(0, 20, 0, 0)
-            setOnClickListener {
-                AlertDialog.Builder(this@MainActivity)
-                    .setTitle(if (isRu) "Как получить ключ" else "Як отримати ключ")
-                    .setMessage(if (isRu)
-                        "1. Открой в браузере $siteName\n2. Войди через Google-аккаунт\n3. Нажми Get API key -> Create API key\n4. Скопируй код и вставь сюда."
-                    else
-                        "1. Відкрий у браузері $siteName\n2. Увійди через Google-акаунт\n3. Натисни Get API key -> Create API key\n4. Скопіюй код та встав сюди.")
-                    .setPositiveButton("OK", null)
-                    .show()
+                renderSolverUI()
             }
         }
 
-        keyCard.addView(keyLabel)
-        keyCard.addView(apiKeyInput, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = 20 })
-        keyCard.addView(howToKeyBtn)
-        root.addView(keyCard, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = 32 })
-
-        val btnStart = TextView(this).apply {
-            text = if (isRu) "▶ ЗАПУСТИТЬ LINOKS" else "▶ ЗАПУСТИТИ LINOKS"
-            setTextColor(Color.BLACK)
-            typeface = Typeface.DEFAULT_BOLD
+        val settingsIconBtn = TextView(this).apply {
+            text = "⚙"
+            setTextColor(Color.WHITE)
+            textSize = 18f
             gravity = Gravity.CENTER
-            textSize = 17f
-            setPadding(32, 36, 32, 36)
-            background = makeCardBg("#8AB4F8", "#8AB4F8", 32f)
-            setOnClickListener {
-                val key = apiKeyInput.text.toString().trim()
-                if (key.isEmpty()) {
-                    Toast.makeText(this@MainActivity, if (isRu) "Вставьте API-ключ!" else "Вставте API-ключ!", Toast.LENGTH_SHORT).show()
-                    return@setOnClickListener
-                }
-                prefs.edit().putString("api_key", key).apply()
-
-                if (!Settings.canDrawOverlays(this@MainActivity)) {
-                    val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
-                    startActivity(intent)
-                    Toast.makeText(this@MainActivity, if (isRu) "Разрешите показ поверх окон" else "Дозвольте показ поверх вікон", Toast.LENGTH_LONG).show()
-                    return@setOnClickListener
-                }
-
-                val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-                screenCaptureLauncher.launch(mpm.createScreenCaptureIntent())
-            }
+            setPadding((13 * d).toInt(), (6 * d).toInt(), (13 * d).toInt(), (6 * d).toInt())
+            background = glassCard("#181B2A", "#33FFFFFF", 14f)
+            setOnClickListener { showSettingsDialog() }
         }
-        root.addView(btnStart, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = 28 })
 
-        val btnStop = TextView(this).apply {
-            text = if (isRu) "⏹ Остановить квадратик" else "⏹ Зупинити квадратик"
-setTextColor(Color.parseColor("#F28B82"))
+        topBar.addView(brandBox)
+        topBar.addView(langBtn, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { rightMargin = (8 * d).toInt() })
+        topBar.addView(settingsIconBtn)
+        content.addView(topBar)
+
+        // Підзаголовок під логотипом
+        val subtitle = TextView(this).apply {
+            text = if (isRu) "Мгновенные ответы поверх любого экрана" else "Миттєві відповіді поверх будь-якого екрана"
+            setTextColor(Color.parseColor("#88FFFFFF"))
+            textSize = 13f
+            setPadding(0, (6 * d).toInt(), 0, (24 * d).toInt())
+        }
+        content.addView(subtitle)
+
+        // Центральна велика кнопка запуску (як у Solver)
+        val powerCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding((20 * d).toInt(), (28 * d).toInt(), (20 * d).toInt(), (28 * d).toInt())
+            background = glassCard("#11131F", "#2A6C8EFF", 28f)
+        }
+
+        val bigStartBtn = TextView(this).apply {
+            text = "✦"
+setTextColor(Color.WHITE)
+textSize = 36f
 gravity = Gravity.CENTER
+background = gradientBtn("#4285F4", "#8E54E9", 45f)
+setOnClickListener {
+val key = apiKeyInput.text.toString().trim()
+if (key.isEmpty()) {
+Toast.makeText(this@MainActivity, if (isRu) "Сначала вставьте API-ключ!" else "Спочатку вставте API-ключ!", Toast.LENGTH_SHORT).show()
+return@setOnClickListener
+}
+prefs.edit().putString("api_key", key).apply()
+if (!Settings.canDrawOverlays(this@MainActivity)) {
+val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
+startActivity(intent)
+Toast.makeText(this@MainActivity, if (isRu) "Разрешите показ поверх окон" else "Дозвольте показ поверх вікон", Toast.LENGTH_LONG).show()
+return@setOnClickListener
+}
+val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+screenCaptureLauncher.launch(mpm.createScreenCaptureIntent())
+}
+}
+val startLabel = TextView(this).apply {
+text = if (isRu) "Запустить ассистента" else "Запустити асистента"
+setTextColor(Color.WHITE)
+textSize = 18f
+typeface = Typeface.DEFAULT_BOLD
+gravity = Gravity.CENTER
+setPadding(0, (16 * d).toInt(), 0, (4 * d).toInt())
+}
+val startHint = TextView(this).apply {
+text = if (isRu) "Нажмите на круг, чтобы активировать оверлей" else "Натисніть на коло, щоб увімкнути оверлей"
+setTextColor(Color.parseColor("#77FFFFFF"))
+textSize = 12f
+gravity = Gravity.CENTER
+}
+powerCard.addView(bigStartBtn, LinearLayout.LayoutParams((86 * d).toInt(), (86 * d).toInt()))
+powerCard.addView(startLabel)
+powerCard.addView(startHint)
+content.addView(powerCard)
+// Скляна картка API-ключа
+val keyCard = LinearLayout(this).apply {
+orientation = LinearLayout.VERTICAL
+setPadding((18 * d).toInt(), (18 * d).toInt(), (18 * d).toInt(), (18 * d).toInt())
+background = glassCard("#11131F", "#22FFFFFF", 24f)
+}
+val keyTitle = TextView(this).apply {
+text = "API Ключ Gemini"
+setTextColor(Color.WHITE)
 textSize = 15f
-setPadding(32, 28, 32, 28)
-background = makeCardBg("#1A1215", "#44F28B82", 28f)
+typeface = Typeface.DEFAULT_BOLD
+}
+apiKeyInput = EditText(this).apply {
+hint = "AQ.Ab8RN6... / AIzaSy..."
+setHintTextColor(Color.parseColor("#44FFFFFF"))
+setTextColor(Color.WHITE)
+textSize = 14f
+setSingleLine(true)
+setText(prefs.getString("api_key", ""))
+setPadding((14 * d).toInt(), (13 * d).toInt(), (14 * d).toInt(), (13 * d).toInt())
+background = glassCard("#0A0B12", "#26FFFFFF", 16f)
+}
+val siteName = "aistudio.google" + ".com"
+val getKeyLink = TextView(this).apply {
+text = if (isRu) "Как получить бесплатный ключ →" else "Як отримати безкоштовний ключ →"
+setTextColor(Color.parseColor("#8AB4F8"))
+textSize = 13f
+setPadding(0, (12 * d).toInt(), 0, 0)
+setOnClickListener {
+AlertDialog.Builder(this@MainActivity)
+.setTitle(if (isRu) "Бесплатный ключ" else "Безкоштовний ключ")
+.setMessage(if (isRu)
+"1. Открой в браузере $siteName\n2. Войди через Google-аккаунт\n3. Нажми Get API key -> Create API key\n4. Скопируй ключ и вставь в поле."
+else
+"1. Відкрий у браузері $siteName\n2. Увійди через Google-акаунт\n3. Натисни Get API key -> Create API key\n4. Скопіюй ключ та встав у поле.")
+.setPositiveButton("OK", null)
+.show()
+}
+}
+keyCard.addView(keyTitle)
+keyCard.addView(apiKeyInput, LinearLayout.LayoutParams(
+LinearLayout.LayoutParams.MATCH_PARENT,
+LinearLayout.LayoutParams.WRAP_CONTENT
+).apply { topMargin = (12 * d).toInt() })
+keyCard.addView(getKeyLink)
+content.addView(keyCard, LinearLayout.LayoutParams(
+LinearLayout.LayoutParams.MATCH_PARENT,
+LinearLayout.LayoutParams.WRAP_CONTENT
+).apply { topMargin = (16 * d).toInt() })
+// Нижній ряд кнопок: Зупинити + Налаштування
+val bottomRow = LinearLayout(this).apply {
+orientation = LinearLayout.HORIZONTAL
+}
+val stopBtn = TextView(this).apply {
+text = if (isRu) "⏹  Остановить" else "⏹  Зупинити"
+setTextColor(Color.parseColor("#F28B82"))
+textSize = 14f
+typeface = Typeface.DEFAULT_BOLD
+gravity = Gravity.CENTER
+setPadding((14 * d).toInt(), (16 * d).toInt(), (14 * d).toInt(), (16 * d).toInt())
+background = glassCard("#181115", "#33F28B82", 18f)
 setOnClickListener {
 stopService(Intent(this@MainActivity, FloatingService::class.java))
 Toast.makeText(this@MainActivity, if (isRu) "Остановлено" else "Зупинено", Toast.LENGTH_SHORT).show()
 }
 }
-root.addView(btnStop, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = 20 })
-val btnSettings = TextView(this).apply {
+val settingsBtn = TextView(this).apply {
 text = if (isRu) "⚙  Настройки" else "⚙  Налаштування"
 setTextColor(Color.WHITE)
+textSize = 14f
 typeface = Typeface.DEFAULT_BOLD
 gravity = Gravity.CENTER
-textSize = 16f
-setPadding(32, 30, 32, 30)
-background = makeCardBg("#161622", "#33FFFFFF", 28f)
+setPadding((14 * d).toInt(), (16 * d).toInt(), (14 * d).toInt(), (16 * d).toInt())
+background = glassCard("#141622", "#26FFFFFF", 18f)
 setOnClickListener { showSettingsDialog() }
 }
-root.addView(btnSettings, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = 28 })
-scroll.addView(root)
-setContentView(scroll)
+bottomRow.addView(stopBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = (8 * d).toInt() })
+bottomRow.addView(settingsBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = (8 * d).toInt() })
+content.addView(bottomRow, LinearLayout.LayoutParams(
+LinearLayout.LayoutParams.MATCH_PARENT,
+LinearLayout.LayoutParams.WRAP_CONTENT
+).apply { topMargin = (16 * d).toInt() })
+scroll.addView(content)
+rootFrame.addView(scroll)
+setContentView(rootFrame)
 }
 }
