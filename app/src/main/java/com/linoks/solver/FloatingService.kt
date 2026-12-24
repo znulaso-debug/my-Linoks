@@ -25,7 +25,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
-import java.net.URL
+import java.net.URI
 import kotlin.math.abs
 
 class FloatingService : Service() {
@@ -154,7 +154,6 @@ class FloatingService : Service() {
         val screenW = resources.displayMetrics.widthPixels
         val screenH = resources.displayMetrics.heightPixels
 
-        // Зона захоплення пальцем ширша (24dp), щоб зручно тягнути, а сама лінія тонка (4dp)
         val hitWidth = (24 * d).toInt()
         val barHeight = (76 * d).toInt()
 
@@ -193,7 +192,6 @@ class FloatingService : Service() {
                 }
                 MotionEvent.ACTION_UP -> {
                     val dx = event.rawX - startTouchX
-                    // Якщо потягнули вліво (dx < -25px) — дістаємо квадратик
                     if (dx < -25f && isSquareHidden) {
                         revealSquare()
                     }
@@ -211,7 +209,6 @@ class FloatingService : Service() {
         isSquareHidden = true
         hideAnswer()
         val screenW = resources.displayMetrics.widthPixels
-        val sizePx = floatingParams.width
 
         val anim = ValueAnimator.ofInt(floatingParams.x, screenW + 10).apply {
             duration = 200
@@ -271,11 +268,12 @@ class FloatingService : Service() {
 
         var initialX = 0
         var initialY = 0
-var initialTouchX = 0f
-var initialTouchY = 0f
-floatingView.setOnTouchListener { _, event ->
-when (event.action) {
-MotionEvent.ACTION_DOWN -> {
+        var initialTouchX = 0f
+        var initialTouchY = 0f
+
+        floatingView.setOnTouchListener { _, event ->
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> {
 initialX = floatingParams.x
 initialY = floatingParams.y
 initialTouchX = event.rawX
@@ -297,7 +295,6 @@ if (!isProcessing) {
 processScreenQuestion()
 }
 } else {
-// Якщо підтягнули квадратик до правого краю біля лінії і штовхнули вправо — ховаємо!
 val nearRightEdge = (floatingParams.x + sizePx) >= (screenW - (24 * d).toInt())
 if (nearRightEdge && dx > 25f) {
 hideSquareToEdge()
@@ -348,9 +345,9 @@ val stream = ByteArrayOutputStream()
 scaled.compress(Bitmap.CompressFormat.JPEG, 75, stream)
 val base64Img = Base64.encodeToString(stream.toByteArray(), Base64.NO_WRAP)
 val host = "generativelanguage" + ".googleapis" + ".com"
-val path = "/v1beta/models/gemini-3.5-flash-lite:generateContent?key=$apiKey"
-val url = URL("https://$host$path")
-val conn = url.openConnection() as HttpURLConnection
+val path = "/v1beta/models/gemini-3.5-flash-lite:generateContent"
+val uri = URI("https", host, path, "key=$apiKey", null)
+val conn = uri.toURL().openConnection() as HttpURLConnection
 conn.requestMethod = "POST"
 conn.setRequestProperty("Content-Type", "application/json")
 conn.connectTimeout = 15000
