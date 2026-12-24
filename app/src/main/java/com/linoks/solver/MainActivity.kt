@@ -40,7 +40,7 @@ class MainActivity : AppCompatActivity() {
         window.navigationBarColor = Color.parseColor("#050508")
         val prefs = getSharedPreferences("linoks_prefs", Context.MODE_PRIVATE)
         isRu = prefs.getString("lang", "uk") == "ru"
-        renderSolverUI()
+        renderUI()
     }
 
     private fun glassCard(
@@ -133,7 +133,7 @@ class MainActivity : AppCompatActivity() {
         dialog.window?.setBackgroundDrawable(glassCard("#121420", "#33FFFFFF", 24f))
     }
 
-    private fun renderSolverUI() {
+    private fun renderUI() {
         val prefs = getSharedPreferences("linoks_prefs", Context.MODE_PRIVATE)
         val d = resources.displayMetrics.density
 
@@ -141,7 +141,6 @@ class MainActivity : AppCompatActivity() {
             setBackgroundColor(Color.parseColor("#050508"))
         }
 
-        // Фонове неонове сяйво зверху як у Solver
         val topGlow = View(this).apply {
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
@@ -166,7 +165,6 @@ class MainActivity : AppCompatActivity() {
             setPadding((22 * d).toInt(), (28 * d).toInt(), (22 * d).toInt(), (28 * d).toInt())
         }
 
-        // Верхня панель: логотип + бейдж + перемикач мови
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -210,7 +208,7 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener {
                 isRu = !isRu
                 prefs.edit().putString("lang", if (isRu) "ru" else "uk").apply()
-                renderSolverUI()
+                renderUI()
             }
         }
 
@@ -232,7 +230,6 @@ class MainActivity : AppCompatActivity() {
         topBar.addView(settingsIconBtn)
         content.addView(topBar)
 
-        // Підзаголовок під логотипом
         val subtitle = TextView(this).apply {
             text = if (isRu) "Мгновенные ответы поверх любого экрана" else "Миттєві відповіді поверх будь-якого екрана"
             setTextColor(Color.parseColor("#88FFFFFF"))
@@ -241,7 +238,6 @@ class MainActivity : AppCompatActivity() {
         }
         content.addView(subtitle)
 
-        // Центральна велика кнопка запуску (як у Solver)
         val powerCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
@@ -251,11 +247,11 @@ class MainActivity : AppCompatActivity() {
 
         val bigStartBtn = TextView(this).apply {
             text = "✦"
-setTextColor(Color.WHITE)
-textSize = 36f
-gravity = Gravity.CENTER
-background = gradientBtn("#4285F4", "#8E54E9", 45f)
-setOnClickListener {
+            setTextColor(Color.WHITE)
+            textSize = 36f
+            gravity = Gravity.CENTER
+            background = gradientBtn("#4285F4", "#8E54E9", 45f)
+            setOnClickListener {
 val key = apiKeyInput.text.toString().trim()
 if (key.isEmpty()) {
 Toast.makeText(this@MainActivity, if (isRu) "Сначала вставьте API-ключ!" else "Спочатку вставте API-ключ!", Toast.LENGTH_SHORT).show()
@@ -290,7 +286,6 @@ powerCard.addView(bigStartBtn, LinearLayout.LayoutParams((86 * d).toInt(), (86 *
 powerCard.addView(startLabel)
 powerCard.addView(startHint)
 content.addView(powerCard)
-// Скляна картка API-ключа
 val keyCard = LinearLayout(this).apply {
 orientation = LinearLayout.VERTICAL
 setPadding((18 * d).toInt(), (18 * d).toInt(), (18 * d).toInt(), (18 * d).toInt())
@@ -312,21 +307,22 @@ setText(prefs.getString("api_key", ""))
 setPadding((14 * d).toInt(), (13 * d).toInt(), (14 * d).toInt(), (13 * d).toInt())
 background = glassCard("#0A0B12", "#26FFFFFF", 16f)
 }
-val siteName = "aistudio.google" + ".com"
-val getKeyLink = TextView(this).apply {
-text = if (isRu) "Как получить бесплатный ключ →" else "Як отримати безкоштовний ключ →"
+val getKeyBtn = TextView(this).apply {
+text = if (isRu) "⚡ Создать бесплатный ключ (в 1 клик) →" else "⚡ Створити безкоштовний ключ (в 1 клік) →"
 setTextColor(Color.parseColor("#8AB4F8"))
 textSize = 13f
-setPadding(0, (12 * d).toInt(), 0, 0)
+typeface = Typeface.DEFAULT_BOLD
+gravity = Gravity.CENTER
+setPadding((12 * d).toInt(), (11 * d).toInt(), (12 * d).toInt(), (11 * d).toInt())
+background = glassCard("#182038", "#448AB4F8", 14f)
 setOnClickListener {
-AlertDialog.Builder(this@MainActivity)
-.setTitle(if (isRu) "Бесплатный ключ" else "Безкоштовний ключ")
-.setMessage(if (isRu)
-"1. Открой в браузере $siteName\n2. Войди через Google-аккаунт\n3. Нажми Get API key -> Create API key\n4. Скопируй ключ и вставь в поле."
-else
-"1. Відкрий у браузері $siteName\n2. Увійди через Google-акаунт\n3. Натисни Get API key -> Create API key\n4. Скопіюй ключ та встав у поле.")
-.setPositiveButton("OK", null)
-.show()
+val host = "aistudio.google" + ".com"
+val targetUrl = "https://$host/apikey"
+try {
+startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)))
+} catch (_: Exception) {
+Toast.makeText(this@MainActivity, targetUrl, Toast.LENGTH_LONG).show()
+}
 }
 }
 keyCard.addView(keyTitle)
@@ -334,12 +330,14 @@ keyCard.addView(apiKeyInput, LinearLayout.LayoutParams(
 LinearLayout.LayoutParams.MATCH_PARENT,
 LinearLayout.LayoutParams.WRAP_CONTENT
 ).apply { topMargin = (12 * d).toInt() })
-keyCard.addView(getKeyLink)
+keyCard.addView(getKeyBtn, LinearLayout.LayoutParams(
+LinearLayout.LayoutParams.MATCH_PARENT,
+LinearLayout.LayoutParams.WRAP_CONTENT
+).apply { topMargin = (12 * d).toInt() })
 content.addView(keyCard, LinearLayout.LayoutParams(
 LinearLayout.LayoutParams.MATCH_PARENT,
 LinearLayout.LayoutParams.WRAP_CONTENT
 ).apply { topMargin = (16 * d).toInt() })
-// Нижній ряд кнопок: Зупинити + Налаштування
 val bottomRow = LinearLayout(this).apply {
 orientation = LinearLayout.HORIZONTAL
 }
