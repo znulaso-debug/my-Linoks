@@ -46,8 +46,6 @@ class FloatingService : Service() {
     private val mainHandler = Handler(Looper.getMainLooper())
 
     @Volatile private var isProcessing = false
-    @Volatile private var latestBitmap: Bitmap? = null
-    private val bitmapLock = Any()
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -98,33 +96,45 @@ class FloatingService : Service() {
         val height = metrics.heightPixels
 
         imageReader?.close()
-        imageReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
-        imageReader?.setOnImageAvailableListener({ reader ->
-            val image = try { reader.acquireLatestImage() } catch (e: Exception) { null }
-            if (image != null) {
-                try {
-                    val plane = image.planes.first()
-                    val buffer = plane.buffer
-                    val rowPadding = plane.rowStride - plane.pixelStride * image.width
-                    val raw = Bitmap.createBitmap(image.width + rowPadding / plane.pixelStride, image.height, Bitmap.Config.ARGB_8888)
-                    raw.copyPixelsFromBuffer(buffer)
-                    val clean = Bitmap.createBitmap(raw, 0, 0, image.width, image.height)
-                    if (raw != clean) raw.recycle()
-                    synchronized(bitmapLock) {
-                        latestBitmap?.recycle()
-                        latestBitmap = clean
-                    }
-                } catch (e: Exception) {
-                } finally {
-                    image.close()
-                }
-            }
-        }, mainHandler)
-
+        imageReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 3)
         virtualDisplay = mediaProjection?.createVirtualDisplay(
             "LinoksScreen", width, height, metrics.densityDpi,
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, imageReader?.surface, null, mainHandler
         )
+    }
+
+    private fun grabFreshScreenshot(): Bitmap? {
+        val reader = imageReader ?: return null
+        // Очищаємо всі старі кадри з буфера перед новим знімком
+        while (true) {
+            val stale = try { reader.acquireNextImage() } catch (e: Exception) { null }
+            if (stale != null) stale.close() else break
+        }
+        // Змушуємо екран оновитися
+        floatingView.invalidate()
+        Thread.sleep(90)
+
+        var freshImage = try { reader.acquireLatestImage() } catch (e: Exception) { null }
+        if (freshImage == null) {
+            Thread.sleep(110)
+            freshImage = try { reader.acquireLatestImage() } catch (e: Exception) { null }
+        }
+        if (freshImage == null) return null
+
+        return try {
+            val plane = freshImage.planes.first()
+            val buffer = plane.buffer
+            val rowPadding = plane.rowStride - plane.pixelStride * freshImage.width
+            val raw = Bitmap.createBitmap(freshImage.width + rowPadding / plane.pixelStride, freshImage.height, Bitmap.Config.ARGB_8888)
+            raw.copyPixelsFromBuffer(buffer)
+            val clean = Bitmap.createBitmap(raw, 0, 0, freshImage.width, freshImage.height)
+            if (raw != clean) raw.recycle()
+            clean
+        } catch (e: Exception) {
+            null
+        } finally {
+            freshImage.close()
+        }
     }
 
     private fun setupEdgeStealthBar() {
@@ -249,10 +259,10 @@ class FloatingService : Service() {
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    floatingParams.x = initialX + (event.rawX - initialTouchX).toInt()
-                    floatingParams.y = initialY + (event.rawY - initialTouchY).toInt()
-                    windowManager.updateViewLayout(floatingView, floatingParams)
-                    true
+floatingParams.x = initialX + (event.rawX - initialTouchX).toInt()
+floatingParams.y = initialY + (event.rawY - initialTouchY).toInt()
+windowManager.updateViewLayout(floatingView, floatingParams)
+true
 }
 MotionEvent.ACTION_UP -> {
 val dx = event.rawX - initialTouchX
@@ -277,12 +287,9 @@ floatingView.startLoading()
 hideAnswer()
 serviceScope.launch {
 try {
-delay(100)
-val bitmapCopy: Bitmap? = synchronized(bitmapLock) {
-latestBitmap?.copy(Bitmap.Config.ARGB_8888, false)
-}
+val bitmapCopy = withContext(Dispatchers.IO) { grabFreshScreenshot() }
 if (bitmapCopy == null) {
-showAnswerTop("Перезапусти Linoks у програмі")
+showAnswerTop("Прокрути сторінку або перезапусти Linoks")
 return@launch
 }
 val answer = withContext(Dispatchers.IO) { askGemini(bitmapCopy) }
@@ -300,11 +307,12 @@ val apiKey = prefs.getString("api_key", "") ?: ""
 val isRu = prefs.getString("lang", "uk") == "ru"
 if (apiKey.isEmpty()) return if (isRu) "Нет API ключа" else "Немає API ключа"
 return try {
-val targetW = (bitmap.width / 2).coerceAtLeast(360)
-val targetH = (bitmap.height / 2).coerceAtLeast(640)
+val scale = if (bitmap.width > 1080) 1080f / bitmap.width else 0.85f
+val targetW = (bitmap.width * scale).toInt()
+val targetH = (bitmap.height * scale).toInt()
 val scaled = Bitmap.createScaledBitmap(bitmap, targetW, targetH, true)
 val stream = ByteArrayOutputStream()
-scaled.compress(Bitmap.CompressFormat.JPEG, 75, stream)
+scaled.compress(Bitmap.CompressFormat.JPEG, 85, stream)
 val base64Img = Base64.encodeToString(stream.toByteArray(), Base64.NO_WRAP)
 val host = "generativelanguage" + ".googleapis" + ".com"
 val path = "/v1beta/models/gemini-3.5-flash-lite:generateContent"
@@ -316,10 +324,11 @@ conn.connectTimeout = 15000
 conn.readTimeout = 15000
 conn.doOutput = true
 val langRule = if (isRu) "Отвечай на русском языке." else "Відповідай українською мовою."
-val prompt = "Подивись на завдання на екрані. Дай відповідь суворо за правилами без жодних зайвих слів і пояснень: " +
-"1) Якщо це тест із варіантами відповіді — перепиши ТОЧНО ту саму літеру (не замінюй латинські A, B, C, D на кириличні А, Б, В, Г і навпаки!) у форматі 'Буква - Текст правильного варіанту' (наприклад: D - Індекс або Г - Індекс). " +
-"2) Якщо це математичний приклад або задача на обчислення — напиши тільки кінцеве число або результат (наприклад: 4). " +
-"3) Якщо це відкрите питання, де треба вписати відповідь — напиши тільки точну коротку відповідь. $langRule"
+val prompt = "Уважно прочитай питання та ВСІ варіанти відповіді на цьому скріншоті. " +
+"Не вигадуй варіанти, яких немає на екрані! Дай відповідь суворо за правилами без пояснень: " +
+"1) Якщо це тест із варіантами відповіді — вибери правильний варіант серед тих, що є на екрані, і перепиши ТОЧНО ту саму літеру (не замінюй латинські A, B, C, D на кириличні А, Б, В, Г і навпаки!) у форматі 'Буква - Текст варіанту з екрану'. " +
+"2) Якщо це математичний приклад або задача — напиши тільки кінцеве число або результат. " +
+"3) Якщо це відкрите питання без варіантів — напиши тільки точну коротку відповідь. $langRule"
 val body = JSONObject().apply {
 put("contents", JSONArray().put(JSONObject().apply {
 put("parts", JSONArray().apply {
@@ -330,6 +339,9 @@ put("data", base64Img)
 }))
 })
 }))
+put("generationConfig", JSONObject().apply {
+put("temperature", 0.1)
+})
 }
 conn.outputStream.use { it.write(body.toString().toByteArray()) }
 val code = conn.responseCode
@@ -392,10 +404,6 @@ try { windowManager.removeView(edgeBarView) } catch (e: Exception) {}
 virtualDisplay?.release()
 imageReader?.close()
 mediaProjection?.stop()
-synchronized(bitmapLock) {
-latestBitmap?.recycle()
-latestBitmap = null
-}
 }
 inner class SquareBorderView(context: Context) : FrameLayout(context) {
 private var angle = 0f
@@ -445,7 +453,6 @@ null
 gradient.setLocalMatrix(matrix)
 paint.shader = gradient
 canvas.drawRoundRect(rect, r, r, paint)
-}
 }
 }
 }
