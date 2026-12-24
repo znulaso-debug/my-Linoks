@@ -15,12 +15,10 @@ import android.widget.*
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
-import java.util.concurrent.TimeUnit
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var apiKeyInput: EditText
-    private lateinit var subStatusText: TextView
     private var isRu = false
 
     private val screenCaptureLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -39,51 +37,8 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val prefs = getSharedPreferences("linoks_prefs", Context.MODE_PRIVATE)
-
-        if (!prefs.contains("first_launch")) {
-            prefs.edit().putLong("first_launch", System.currentTimeMillis()).apply()
-        }
-
         isRu = prefs.getString("lang", "uk") == "ru"
         renderUI()
-    }
-
-    private fun isSubscriptionActive(): Pair<Boolean, String> {
-        val prefs = getSharedPreferences("linoks_prefs", Context.MODE_PRIVATE)
-        val proUntil = prefs.getLong("pro_until", 0L)
-        val now = System.currentTimeMillis()
-
-        if (proUntil > now) {
-            val days = TimeUnit.MILLISECONDS.toDays(proUntil - now) + 1
-            return Pair(true, if (isRu) "PRO активен ($days дн.)" else "PRO активний ($days дн.)")
-        }
-
-        val firstLaunch = prefs.getLong("first_launch", now)
-        val trialEnd = firstLaunch + TimeUnit.DAYS.toMillis(7)
-        if (now < trialEnd) {
-            val days = TimeUnit.MILLISECONDS.toDays(trialEnd - now) + 1
-            return Pair(true, if (isRu) "Пробный период: $days дн." else "Пробний період: $days дн.")
-        }
-
-        return Pair(false, if (isRu) "Подписка истекла" else "Підписка закінчилась")
-    }
-
-    private fun activatePromoCode(code: String): Boolean {
-        val clean = code.trim().uppercase()
-        val prefs = getSharedPreferences("linoks_prefs", Context.MODE_PRIVATE)
-        val now = System.currentTimeMillis()
-        val addMillis = when {
-            clean == "LINOKSPRO" -> TimeUnit.DAYS.toMillis(3650)
-            clean.startsWith("LINOKS30-") || clean == "LINOKS30" -> TimeUnit.DAYS.toMillis(30)
-            clean.startsWith("LINOKS7-") -> TimeUnit.DAYS.toMillis(7)
-            else -> 0L
-        }
-        if (addMillis > 0L) {
-            val currentEnd = maxOf(now, prefs.getLong("pro_until", 0L))
-            prefs.edit().putLong("pro_until", currentEnd + addMillis).apply()
-            return true
-        }
-        return false
     }
 
     private fun makeCardBg(colorHex: String, strokeHex: String = "#22FFFFFF", radius: Float = 36f): GradientDrawable {
@@ -92,6 +47,69 @@ class MainActivity : AppCompatActivity() {
             cornerRadius = radius
             setStroke(2, Color.parseColor(strokeHex))
         }
+    }
+
+    private fun showSettingsDialog() {
+        val prefs = getSharedPreferences("linoks_prefs", Context.MODE_PRIVATE)
+        val currentHex = prefs.getString("square_bg_color", "#FF0B0B0F") ?: "#FF0B0B0F"
+
+        val colors = listOf(
+            Triple("#FF0B0B0F", if (isRu) "Чёрный (стандарт)" else "Чорний (стандарт)", "#FFFFFF"),
+            Triple("#FFD32F2F", if (isRu) "Красный" else "Червоний", "#FFFFFF"),
+            Triple("#FFF5F5F7", if (isRu) "Белый" else "Білий", "#0B0B0F"),
+            Triple("#FF1976D2", if (isRu) "Синий" else "Синій", "#FFFFFF"),
+            Triple("#FFFBC02D", if (isRu) "Жёлтый" else "Жовтий", "#0B0B0F")
+        )
+
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 36, 48, 24)
+            setBackgroundColor(Color.parseColor("#12121A"))
+        }
+
+        val subtitle = TextView(this).apply {
+            text = if (isRu) "Цвет фона квадратика:" else "Колір фону квадратика:"
+            setTextColor(Color.parseColor("#CCFFFFFF"))
+            textSize = 15f
+            setPadding(0, 0, 0, 24)
+        }
+        container.addView(subtitle)
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(if (isRu) "⚙ Настройки" else "⚙ Налаштування")
+            .setView(container)
+            .setNegativeButton(if (isRu) "Закрыть" else "Закрити", null)
+            .create()
+
+        for ((hex, name, textHex) in colors) {
+            val isSelected = currentHex.equals(hex, ignoreCase = true)
+            val btn = TextView(this).apply {
+                text = if (isSelected) "✓  $name" else name
+                setTextColor(Color.parseColor(textHex))
+                textSize = 15f
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(36, 26, 36, 26)
+                background = makeCardBg(hex, if (isSelected) "#FF8AB4F8" else "#44FFFFFF", 24f)
+                setOnClickListener {
+                    prefs.edit().putString("square_bg_color", hex).apply()
+                    Toast.makeText(
+                        this@MainActivity,
+                        if (isRu) "Цвет квадратика обновлён!" else "Колір квадратика оновлено!",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    dialog.dismiss()
+                }
+            }
+            val lp = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = 18 }
+            container.addView(btn, lp)
+        }
+
+        dialog.show()
+        dialog.window?.setBackgroundDrawable(makeCardBg("#12121A", "#33FFFFFF", 36f))
     }
 
     private fun renderUI() {
@@ -134,15 +152,6 @@ class MainActivity : AppCompatActivity() {
         header.addView(title)
         header.addView(langBtn)
         root.addView(header)
-
-        val (active, statusStr) = isSubscriptionActive()
-        subStatusText = TextView(this).apply {
-            text = statusStr
-            setTextColor(if (active) Color.parseColor("#81C995") else Color.parseColor("#F28B82"))
-            textSize = 14f
-            setPadding(0, 12, 0, 32)
-        }
-        root.addView(subStatusText)
 
         val keyCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -187,7 +196,7 @@ class MainActivity : AppCompatActivity() {
         keyCard.addView(keyLabel)
         keyCard.addView(apiKeyInput, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = 20 })
         keyCard.addView(howToKeyBtn)
-        root.addView(keyCard)
+        root.addView(keyCard, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = 32 })
 
         val btnStart = TextView(this).apply {
             text = if (isRu) "▶ ЗАПУСТИТЬ LINOKS" else "▶ ЗАПУСТИТИ LINOKS"
@@ -198,12 +207,6 @@ class MainActivity : AppCompatActivity() {
             setPadding(32, 36, 32, 36)
             background = makeCardBg("#8AB4F8", "#8AB4F8", 32f)
             setOnClickListener {
-                val (canUse, _) = isSubscriptionActive()
-                if (!canUse) {
-                    Toast.makeText(this@MainActivity, if (isRu) "Пробный период окончен! Введите код активации ниже." else "Пробний період закінчився! Введіть код активації нижче.", Toast.LENGTH_LONG).show()
-                    return@setOnClickListener
-                }
-
                 val key = apiKeyInput.text.toString().trim()
                 if (key.isEmpty()) {
                     Toast.makeText(this@MainActivity, if (isRu) "Вставьте API-ключ!" else "Вставте API-ключ!", Toast.LENGTH_SHORT).show()
@@ -226,48 +229,28 @@ class MainActivity : AppCompatActivity() {
 
         val btnStop = TextView(this).apply {
             text = if (isRu) "⏹ Остановить квадратик" else "⏹ Зупинити квадратик"
-            setTextColor(Color.parseColor("#F28B82"))
-            gravity = Gravity.CENTER
-            textSize = 15f
-            setPadding(32, 28, 32, 28)
-            background = makeCardBg("#1A1215", "#44F28B82", 28f)
-            setOnClickListener {
+setTextColor(Color.parseColor("#F28B82"))
+gravity = Gravity.CENTER
+textSize = 15f
+setPadding(32, 28, 32, 28)
+background = makeCardBg("#1A1215", "#44F28B82", 28f)
+setOnClickListener {
 stopService(Intent(this@MainActivity, FloatingService::class.java))
 Toast.makeText(this@MainActivity, if (isRu) "Остановлено" else "Зупинено", Toast.LENGTH_SHORT).show()
 }
 }
 root.addView(btnStop, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = 20 })
-val promoCard = LinearLayout(this).apply {
-orientation = LinearLayout.HORIZONTAL
-gravity = Gravity.CENTER_VERTICAL
-setPadding(24, 20, 24, 20)
-background = makeCardBg("#12121A")
-}
-val promoInput = EditText(this).apply {
-hint = if (isRu) "Код подписки..." else "Код підписки..."
-setHintTextColor(Color.parseColor("#66FFFFFF"))
+val btnSettings = TextView(this).apply {
+text = if (isRu) "⚙  Настройки" else "⚙  Налаштування"
 setTextColor(Color.WHITE)
-background = null
-layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-}
-val promoBtn = TextView(this).apply {
-text = "OK"
-setTextColor(Color.BLACK)
 typeface = Typeface.DEFAULT_BOLD
-setPadding(36, 18, 36, 18)
-background = makeCardBg("#81C995", "#81C995", 20f)
-setOnClickListener {
-if (activatePromoCode(promoInput.text.toString())) {
-Toast.makeText(this@MainActivity, if (isRu) "Подписка активирована!" else "Підписку активовано!", Toast.LENGTH_SHORT).show()
-renderUI()
-} else {
-Toast.makeText(this@MainActivity, if (isRu) "Неверный код" else "Невірний код", Toast.LENGTH_SHORT).show()
+gravity = Gravity.CENTER
+textSize = 16f
+setPadding(32, 30, 32, 30)
+background = makeCardBg("#161622", "#33FFFFFF", 28f)
+setOnClickListener { showSettingsDialog() }
 }
-}
-}
-promoCard.addView(promoInput)
-promoCard.addView(promoBtn)
-root.addView(promoCard, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = 32 })
+root.addView(btnSettings, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = 28 })
 scroll.addView(root)
 setContentView(scroll)
 }
