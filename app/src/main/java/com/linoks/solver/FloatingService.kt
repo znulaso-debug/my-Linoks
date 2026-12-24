@@ -33,11 +33,15 @@ class FloatingService : Service() {
     private lateinit var windowManager: WindowManager
     private lateinit var floatingView: SquareBorderView
     private var answerView: TextView? = null
+    private var hideRunnable: Runnable? = null
     private var mediaProjection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
     private val serviceScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private val mainHandler = Handler(Looper.getMainLooper())
+
+    @Volatile
+    private var isProcessing = false
 
     @Volatile
     private var latestBitmap: Bitmap? = null
@@ -57,11 +61,14 @@ class FloatingService : Service() {
         }
 
         if (resultCode == Activity.RESULT_OK && data != null) {
+            virtualDisplay?.release()
+            mediaProjection?.stop()
             val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             mediaProjection = mpm.getMediaProjection(resultCode, data)
             mediaProjection?.registerCallback(object : MediaProjection.Callback() {
                 override fun onStop() {
-                    stopSelf()
+                    virtualDisplay?.release()
+                    virtualDisplay = null
                 }
             }, mainHandler)
             setupVirtualDisplay()
@@ -88,6 +95,7 @@ class FloatingService : Service() {
         val width = metrics.widthPixels
         val height = metrics.heightPixels
 
+        imageReader?.close()
         imageReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
         imageReader?.setOnImageAvailableListener({ reader ->
             val image = try { reader.acquireLatestImage() } catch (_: Exception) { null }
@@ -171,7 +179,9 @@ class FloatingService : Service() {
                 }
                 MotionEvent.ACTION_UP -> {
                     if (abs(event.rawX - initialTouchX) < 15 && abs(event.rawY - initialTouchY) < 15) {
-                        processScreenQuestion()
+                        if (!isProcessing) {
+                            processScreenQuestion()
+                        }
                     }
                     true
                 }
@@ -183,25 +193,29 @@ class FloatingService : Service() {
     }
 
     private fun processScreenQuestion() {
+        isProcessing = true
         floatingView.startLoading()
         hideAnswer()
 
         serviceScope.launch {
-            delay(100)
-            val bitmapCopy: Bitmap? = synchronized(bitmapLock) {
-                latestBitmap?.copy(Bitmap.Config.ARGB_8888, false)
-            }
+            try {
+                delay(100)
+                val bitmapCopy: Bitmap? = synchronized(bitmapLock) {
+                    latestBitmap?.copy(Bitmap.Config.ARGB_8888, false)
+                }
 
-            if (bitmapCopy == null) {
+                if (bitmapCopy == null) {
+                    showAnswerTop("Перезапусти Linoks у програмі")
+                    return@launch
+                }
+
+                val answer = withContext(Dispatchers.IO) { askGemini(bitmapCopy) }
+                bitmapCopy.recycle()
+                showAnswerTop(answer)
+            } finally {
                 floatingView.stopLoading()
-                showAnswerTop("Екран ще не захоплено. Спробуй через секунду.")
-                return@launch
+                isProcessing = false
             }
-
-            val answer = withContext(Dispatchers.IO) { askGemini(bitmapCopy) }
-            bitmapCopy.recycle()
-            floatingView.stopLoading()
-            showAnswerTop(answer)
         }
     }
 
@@ -235,13 +249,13 @@ class FloatingService : Service() {
                     "2) Якщо це математичний приклад або задача на обчислення — напиши тільки кінцеве число або результат (наприклад: 4). " +
                     "3) Якщо це відкрите питання, де треба вписати відповідь — напиши тільки точну коротку відповідь. $langRule"
 
-            val body = JSONObject().apply {
-                put("contents", JSONArray().put(JSONObject().apply {
-                    put("parts", JSONArray().apply {
-                        put(JSONObject().put("text", prompt))
-                        put(JSONObject().put("inline_data", JSONObject().apply {
-                            put("mime_type", "image/jpeg")
-                            put("data", base64Img)
+val body = JSONObject().apply {
+put("contents", JSONArray().put(JSONObject().apply {
+put("parts", JSONArray().apply {
+put(JSONObject().put("text", prompt))
+put(JSONObject().put("inline_data", JSONObject().apply {
+put("mime_type", "image/jpeg")
+put("data", base64Img)
 }))
 })
 }))
@@ -295,9 +309,17 @@ y = 100
 }
 answerView = tv
 windowManager.addView(tv, params)
-mainHandler.postDelayed({ hideAnswer() }, 7000)
+val runnable = Runnable {
+if (answerView === tv) {
+hideAnswer()
+}
+}
+hideRunnable = runnable
+mainHandler.postDelayed(runnable, 5000)
 }
 private fun hideAnswer() {
+hideRunnable?.let { mainHandler.removeCallbacks(it) }
+hideRunnable = null
 answerView?.let {
 try { windowManager.removeView(it) } catch (_: Exception) {}
 answerView = null
@@ -311,6 +333,7 @@ if (::floatingView.isInitialized) {
 try { windowManager.removeView(floatingView) } catch (_: Exception) {}
 }
 virtualDisplay?.release()
+imageReader?.close()
 mediaProjection?.stop()
 synchronized(bitmapLock) {
 latestBitmap?.recycle()
