@@ -32,6 +32,11 @@ class FloatingService : Service() {
 
     private lateinit var windowManager: WindowManager
     private lateinit var floatingView: SquareBorderView
+    private lateinit var floatingParams: WindowManager.LayoutParams
+    private lateinit var edgeBarView: View
+    private lateinit var edgeBarParams: WindowManager.LayoutParams
+
+    private var isSquareHidden = false
     private var answerView: TextView? = null
     private var hideRunnable: Runnable? = null
     private var mediaProjection: MediaProjection? = null
@@ -75,6 +80,7 @@ class FloatingService : Service() {
         }
 
         setupFloatingSquare()
+        setupEdgeStealthBar()
         if (::floatingView.isInitialized) {
             floatingView.invalidate()
         }
@@ -142,14 +148,117 @@ class FloatingService : Service() {
         )
     }
 
+    private fun setupEdgeStealthBar() {
+        if (::edgeBarView.isInitialized) return
+        val d = resources.displayMetrics.density
+        val screenW = resources.displayMetrics.widthPixels
+        val screenH = resources.displayMetrics.heightPixels
+
+        // Зона захоплення пальцем ширша (24dp), щоб зручно тягнути, а сама лінія тонка (4dp)
+        val hitWidth = (24 * d).toInt()
+        val barHeight = (76 * d).toInt()
+
+        val container = FrameLayout(this)
+        val visibleLine = View(this).apply {
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#CCFFFFFF"))
+                cornerRadius = 4 * d
+            }
+        }
+        val lineLp = FrameLayout.LayoutParams((4 * d).toInt(), barHeight).apply {
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            rightMargin = (2 * d).toInt()
+        }
+        container.addView(visibleLine, lineLp)
+        edgeBarView = container
+
+        edgeBarParams = WindowManager.LayoutParams(
+            hitWidth,
+            barHeight,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = screenW - hitWidth
+            y = (screenH * 0.76f).toInt()
+        }
+
+        var startTouchX = 0f
+        edgeBarView.setOnTouchListener { _, event ->
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    startTouchX = event.rawX
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    val dx = event.rawX - startTouchX
+                    // Якщо потягнули вліво (dx < -25px) — дістаємо квадратик
+                    if (dx < -25f && isSquareHidden) {
+                        revealSquare()
+                    }
+                    true
+                }
+                else -> true
+            }
+        }
+
+        windowManager.addView(edgeBarView, edgeBarParams)
+    }
+
+    private fun hideSquareToEdge() {
+        if (isSquareHidden) return
+        isSquareHidden = true
+        hideAnswer()
+        val screenW = resources.displayMetrics.widthPixels
+        val sizePx = floatingParams.width
+
+        val anim = ValueAnimator.ofInt(floatingParams.x, screenW + 10).apply {
+            duration = 200
+            addUpdateListener {
+                floatingParams.x = it.animatedValue as Int
+                try { windowManager.updateViewLayout(floatingView, floatingParams) } catch (_: Exception) {}
+            }
+        }
+        anim.start()
+        mainHandler.postDelayed({
+            if (isSquareHidden) {
+                floatingView.visibility = View.GONE
+            }
+        }, 210)
+    }
+
+    private fun revealSquare() {
+        isSquareHidden = false
+        val d = resources.displayMetrics.density
+        val screenW = resources.displayMetrics.widthPixels
+        val sizePx = floatingParams.width
+        val targetX = screenW - sizePx - (28 * d).toInt()
+
+        floatingParams.x = screenW
+        floatingParams.y = edgeBarParams.y
+        floatingView.visibility = View.VISIBLE
+        try { windowManager.updateViewLayout(floatingView, floatingParams) } catch (_: Exception) {}
+
+        ValueAnimator.ofInt(screenW, targetX).apply {
+            duration = 220
+            addUpdateListener {
+                floatingParams.x = it.animatedValue as Int
+                try { windowManager.updateViewLayout(floatingView, floatingParams) } catch (_: Exception) {}
+            }
+            start()
+        }
+    }
+
     private fun setupFloatingSquare() {
         if (::floatingView.isInitialized) return
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
 
-        val sizePx = (64 * resources.displayMetrics.density).toInt()
+        val d = resources.displayMetrics.density
+        val sizePx = (64 * d).toInt()
         floatingView = SquareBorderView(this)
 
-        val params = WindowManager.LayoutParams(
+        floatingParams = WindowManager.LayoutParams(
             sizePx, sizePx,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
@@ -162,94 +271,95 @@ class FloatingService : Service() {
 
         var initialX = 0
         var initialY = 0
-        var initialTouchX = 0f
-        var initialTouchY = 0f
-
-        floatingView.setOnTouchListener { _, event ->
-            when (event.action) {
-                MotionEvent.ACTION_DOWN -> {
-                    initialX = params.x
-                    initialY = params.y
-                    initialTouchX = event.rawX
-                    initialTouchY = event.rawY
-                    true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    params.x = initialX + (event.rawX - initialTouchX).toInt()
-                    params.y = initialY + (event.rawY - initialTouchY).toInt()
-                    windowManager.updateViewLayout(floatingView, params)
-                    true
-                }
-                MotionEvent.ACTION_UP -> {
-                    if (abs(event.rawX - initialTouchX) < 15 && abs(event.rawY - initialTouchY) < 15) {
-                        if (!isProcessing) {
-                            processScreenQuestion()
-                        }
-                    }
-                    true
-                }
-                else -> false
-            }
-        }
-
-        windowManager.addView(floatingView, params)
-    }
-
-    private fun processScreenQuestion() {
-        isProcessing = true
-        floatingView.startLoading()
-        hideAnswer()
-
-        serviceScope.launch {
-            try {
-                delay(100)
-                val bitmapCopy: Bitmap? = synchronized(bitmapLock) {
-                    latestBitmap?.copy(Bitmap.Config.ARGB_8888, false)
-                }
-
-                if (bitmapCopy == null) {
-                    showAnswerTop("Перезапусти Linoks у програмі")
-                    return@launch
-                }
-
-                val answer = withContext(Dispatchers.IO) { askGemini(bitmapCopy) }
-                bitmapCopy.recycle()
-                showAnswerTop(answer)
-            } finally {
-                floatingView.stopLoading()
-                isProcessing = false
-            }
-        }
-    }
-
-    private fun askGemini(bitmap: Bitmap): String {
-        val prefs = getSharedPreferences("linoks_prefs", Context.MODE_PRIVATE)
-        val apiKey = prefs.getString("api_key", "") ?: ""
-        val isRu = prefs.getString("lang", "uk") == "ru"
-        if (apiKey.isEmpty()) return if (isRu) "Нет API ключа" else "Немає API ключа"
-
-        return try {
-            val targetW = (bitmap.width / 2).coerceAtLeast(360)
-            val targetH = (bitmap.height / 2).coerceAtLeast(640)
-            val scaled = Bitmap.createScaledBitmap(bitmap, targetW, targetH, true)
-            val stream = ByteArrayOutputStream()
-            scaled.compress(Bitmap.CompressFormat.JPEG, 75, stream)
-            val base64Img = Base64.encodeToString(stream.toByteArray(), Base64.NO_WRAP)
-
-            val host = "generativelanguage" + ".googleapis" + ".com"
-            val path = "/v1beta/models/gemini-3.5-flash-lite:generateContent?key=$apiKey"
-            val url = URL("https://$host$path")
-            val conn = url.openConnection() as HttpURLConnection
-            conn.requestMethod = "POST"
-            conn.setRequestProperty("Content-Type", "application/json")
-            conn.connectTimeout = 15000
-            conn.readTimeout = 15000
-            conn.doOutput = true
-
-            val langRule = if (isRu) "Отвечай на русском языке." else "Відповідай українською мовою."
-            val prompt = "Подивись на завдання на екрані. Дай відповідь суворо за правилами без жодних зайвих слів і пояснень: " +
-                    "1) Якщо це тест із варіантами відповіді — перепиши ТОЧНО ту саму літеру (не замінюй латинські A, B, C, D на кириличні А, Б, В, Г і навпаки!) у форматі 'Буква - Текст правильного варіанту' (наприклад: D - Індекс або Г - Індекс). " +
-                    "2) Якщо це математичний приклад або задача на обчислення — напиши тільки кінцеве число або результат (наприклад: 4). " +
+var initialTouchX = 0f
+var initialTouchY = 0f
+floatingView.setOnTouchListener { _, event ->
+when (event.action) {
+MotionEvent.ACTION_DOWN -> {
+initialX = floatingParams.x
+initialY = floatingParams.y
+initialTouchX = event.rawX
+initialTouchY = event.rawY
+true
+}
+MotionEvent.ACTION_MOVE -> {
+floatingParams.x = initialX + (event.rawX - initialTouchX).toInt()
+floatingParams.y = initialY + (event.rawY - initialTouchY).toInt()
+windowManager.updateViewLayout(floatingView, floatingParams)
+true
+}
+MotionEvent.ACTION_UP -> {
+val dx = event.rawX - initialTouchX
+val dy = event.rawY - initialTouchY
+val screenW = resources.displayMetrics.widthPixels
+if (abs(dx) < 15 && abs(dy) < 15) {
+if (!isProcessing) {
+processScreenQuestion()
+}
+} else {
+// Якщо підтягнули квадратик до правого краю біля лінії і штовхнули вправо — ховаємо!
+val nearRightEdge = (floatingParams.x + sizePx) >= (screenW - (24 * d).toInt())
+if (nearRightEdge && dx > 25f) {
+hideSquareToEdge()
+}
+}
+true
+}
+else -> false
+}
+}
+windowManager.addView(floatingView, floatingParams)
+}
+private fun processScreenQuestion() {
+isProcessing = true
+floatingView.startLoading()
+hideAnswer()
+serviceScope.launch {
+try {
+delay(100)
+val bitmapCopy: Bitmap? = synchronized(bitmapLock) {
+latestBitmap?.copy(Bitmap.Config.ARGB_8888, false)
+}
+if (bitmapCopy == null) {
+showAnswerTop("Перезапусти Linoks у програмі")
+return@launch
+}
+val answer = withContext(Dispatchers.IO) { askGemini(bitmapCopy) }
+bitmapCopy.recycle()
+if (!isSquareHidden) {
+showAnswerTop(answer)
+}
+} finally {
+floatingView.stopLoading()
+isProcessing = false
+}
+}
+}
+private fun askGemini(bitmap: Bitmap): String {
+val prefs = getSharedPreferences("linoks_prefs", Context.MODE_PRIVATE)
+val apiKey = prefs.getString("api_key", "") ?: ""
+val isRu = prefs.getString("lang", "uk") == "ru"
+if (apiKey.isEmpty()) return if (isRu) "Нет API ключа" else "Немає API ключа"
+return try {
+val targetW = (bitmap.width / 2).coerceAtLeast(360)
+val targetH = (bitmap.height / 2).coerceAtLeast(640)
+val scaled = Bitmap.createScaledBitmap(bitmap, targetW, targetH, true)
+val stream = ByteArrayOutputStream()
+scaled.compress(Bitmap.CompressFormat.JPEG, 75, stream)
+val base64Img = Base64.encodeToString(stream.toByteArray(), Base64.NO_WRAP)
+val host = "generativelanguage" + ".googleapis" + ".com"
+val path = "/v1beta/models/gemini-3.5-flash-lite:generateContent?key=$apiKey"
+val url = URL("https://$host$path")
+val conn = url.openConnection() as HttpURLConnection
+conn.requestMethod = "POST"
+conn.setRequestProperty("Content-Type", "application/json")
+conn.connectTimeout = 15000
+conn.readTimeout = 15000
+conn.doOutput = true
+val langRule = if (isRu) "Отвечай на русском языке." else "Відповідай українською мовою."
+val prompt = "Подивись на завдання на екрані. Дай відповідь суворо за правилами без жодних зайвих слів і пояснень: " +
+"1) Якщо це тест із варіантами відповіді — перепиши ТОЧНО ту саму літеру (не замінюй латинські A, B, C, D на кириличні А, Б, В, Г і навпаки!) у форматі 'Буква - Текст правильного варіанту' (наприклад: D - Індекс або Г - Індекс). " +
+"2) Якщо це математичний приклад або задача на обчислення — напиши тільки кінцеве число або результат (наприклад: 4). " +
 "3) Якщо це відкрите питання, де треба вписати відповідь — напиши тільки точну коротку відповідь. $langRule"
 val body = JSONObject().apply {
 put("contents", JSONArray().put(JSONObject().apply {
@@ -332,7 +442,10 @@ super.onDestroy()
 serviceScope.cancel()
 hideAnswer()
 if (::floatingView.isInitialized) {
-try { windowManager.removeView(floatingView) } catch (_: Exception) {}
+try { windowManager.removeView(floatingView) } catch (: Exception) {}
+}
+if (::edgeBarView.isInitialized) {
+try { windowManager.removeView(edgeBarView) } catch (: Exception) {}
 }
 virtualDisplay?.release()
 imageReader?.close()
