@@ -75,6 +75,9 @@ class FloatingService : Service() {
         }
 
         setupFloatingSquare()
+        if (::floatingView.isInitialized) {
+            floatingView.invalidate()
+        }
         return START_NOT_STICKY
     }
 
@@ -247,8 +250,7 @@ class FloatingService : Service() {
             val prompt = "Подивись на завдання на екрані. Дай відповідь суворо за правилами без жодних зайвих слів і пояснень: " +
                     "1) Якщо це тест із варіантами відповіді — перепиши ТОЧНО ту саму літеру (не замінюй латинські A, B, C, D на кириличні А, Б, В, Г і навпаки!) у форматі 'Буква - Текст правильного варіанту' (наприклад: D - Індекс або Г - Індекс). " +
                     "2) Якщо це математичний приклад або задача на обчислення — напиши тільки кінцеве число або результат (наприклад: 4). " +
-                    "3) Якщо це відкрите питання, де треба вписати відповідь — напиши тільки точну коротку відповідь. $langRule"
-
+"3) Якщо це відкрите питання, де треба вписати відповідь — напиши тільки точну коротку відповідь. $langRule"
 val body = JSONObject().apply {
 put("contents", JSONArray().put(JSONObject().apply {
 put("parts", JSONArray().apply {
@@ -376,6 +378,11 @@ animator.cancel()
 invalidate()
 }
 override fun dispatchDraw(canvas: Canvas) {
+val prefs = context.getSharedPreferences("linoks_prefs", Context.MODE_PRIVATE)
+val hex = prefs.getString("square_bg_color", "#FF0B0B0F") ?: "#FF0B0B0F"
+bgPaint.color = try { Color.parseColor(hex) } catch (_: Exception) { Color.parseColor("#FF0B0B0F") }
+val isLightBg = hex.equals("#FFF5F5F7", true) || hex.equals("#FFFBC02D", true)
+starPaint.color = if (isLightBg) Color.parseColor("#FF0B0B0F") else Color.WHITE
 val r = 28f
 val rect = RectF(5f, 5f, width - 5f, height - 5f)
 canvas.drawRoundRect(rect, r, r, bgPaint)
