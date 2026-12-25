@@ -1,6 +1,8 @@
 package com.linoks.solver
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.*
@@ -15,6 +17,8 @@ import android.widget.*
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import java.util.concurrent.TimeUnit
+import kotlin.random.Random
 
 class MainActivity : AppCompatActivity() {
 
@@ -39,15 +43,64 @@ class MainActivity : AppCompatActivity() {
         window.statusBarColor = Color.parseColor("#050508")
         window.navigationBarColor = Color.parseColor("#050508")
         val prefs = getSharedPreferences("linoks_prefs", Context.MODE_PRIVATE)
+
+        if (!prefs.contains("first_launch")) {
+            prefs.edit().putLong("first_launch", System.currentTimeMillis()).apply()
+        }
+        if (!prefs.contains("security_num")) {
+            prefs.edit().putInt("security_num", Random.nextInt(1000, 9999)).apply()
+        }
+
         isRu = prefs.getString("lang", "uk") == "ru"
         renderUI()
     }
 
-    private fun glassCard(
-        fillHex: String = "#141622",
-        strokeHex: String = "#26FFFFFF",
-        radiusDp: Float = 24f
-    ): GradientDrawable {
+    private fun getSecurityCode(): Int {
+        return getSharedPreferences("linoks_prefs", Context.MODE_PRIVATE).getInt("security_num", 1234)
+    }
+
+    private fun isSubscriptionActive(): Pair<Boolean, String> {
+        val prefs = getSharedPreferences("linoks_prefs", Context.MODE_PRIVATE)
+        val proUntil = prefs.getLong("pro_until", 0L)
+        val now = System.currentTimeMillis()
+
+        if (proUntil > now) {
+            val days = TimeUnit.MILLISECONDS.toDays(proUntil - now) + 1
+            return Pair(true, if (isRu) "✦ PRO активен ($days дн.)" else "✦ PRO активний ($days дн.)")
+        }
+
+        val firstLaunch = prefs.getLong("first_launch", now)
+        val trialEnd = firstLaunch + TimeUnit.DAYS.toMillis(7)
+        if (now < trialEnd) {
+            val days = TimeUnit.MILLISECONDS.toDays(trialEnd - now) + 1
+            return Pair(true, if (isRu) "Пробный период: $days дн." else "Пробний період: $days дн.")
+        }
+
+        return Pair(false, if (isRu) "Пробный период истёк" else "Пробний період закінчився")
+    }
+
+    private fun tryActivateKey(inputKey: String): Boolean {
+        val clean = inputKey.trim().uppercase()
+        val prefs = getSharedPreferences("linoks_prefs", Context.MODE_PRIVATE)
+        val now = System.currentTimeMillis()
+        val secNum = getSecurityCode()
+        val expectedProKey = "PRO-${secNum * 7 + 1337}"
+
+        val addMillis = when {
+            clean == "LINOKSPRO" -> TimeUnit.DAYS.toMillis(3650)
+            clean == expectedProKey -> TimeUnit.DAYS.toMillis(30)
+            else -> 0L
+        }
+
+        if (addMillis > 0L) {
+            val baseTime = maxOf(now, prefs.getLong("pro_until", 0L))
+            prefs.edit().putLong("pro_until", baseTime + addMillis).apply()
+            return true
+        }
+        return false
+    }
+
+    private fun glassCard(fillHex: String = "#141622", strokeHex: String = "#26FFFFFF", radiusDp: Float = 24f): GradientDrawable {
         val d = resources.displayMetrics.density
         return GradientDrawable().apply {
             setColor(Color.parseColor(fillHex))
@@ -56,11 +109,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun gradientBtn(
-        startHex: String,
-        endHex: String,
-        radiusDp: Float = 24f
-    ): GradientDrawable {
+    private fun gradientBtn(startHex: String, endHex: String, radiusDp: Float = 24f): GradientDrawable {
         val d = resources.displayMetrics.density
         return GradientDrawable(
             GradientDrawable.Orientation.TL_BR,
@@ -114,18 +163,11 @@ class MainActivity : AppCompatActivity() {
                 background = glassCard(hex, if (isSelected) "#FF6C8EFF" else "#33FFFFFF", 16f)
                 setOnClickListener {
                     prefs.edit().putString("square_bg_color", hex).apply()
-                    Toast.makeText(
-                        this@MainActivity,
-                        if (isRu) "Цвет обновлён!" else "Колір оновлено!",
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    Toast.makeText(this@MainActivity, if (isRu) "Цвет обновлён!" else "Колір оновлено!", Toast.LENGTH_SHORT).show()
                     dialog.dismiss()
                 }
             }
-            val lp = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = (10 * d).toInt() }
+            val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = (10 * d).toInt() }
             container.addView(btn, lp)
         }
 
@@ -136,122 +178,80 @@ class MainActivity : AppCompatActivity() {
     private fun renderUI() {
         val prefs = getSharedPreferences("linoks_prefs", Context.MODE_PRIVATE)
         val d = resources.displayMetrics.density
+        val (isActive, statusText) = isSubscriptionActive()
 
-        val rootFrame = FrameLayout(this).apply {
-            setBackgroundColor(Color.parseColor("#050508"))
-        }
-
+        val rootFrame = FrameLayout(this).apply { setBackgroundColor(Color.parseColor("#050508")) }
         val topGlow = View(this).apply {
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(
-                    Color.parseColor("#384285F4"),
-                    Color.parseColor("#189B72CB"),
-                    Color.TRANSPARENT
-                )
+                intArrayOf(Color.parseColor("#384285F4"), Color.parseColor("#189B72CB"), Color.TRANSPARENT)
             )
         }
-        rootFrame.addView(topGlow, FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT,
-            (280 * d).toInt()
-        ))
+        rootFrame.addView(topGlow, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, (280 * d).toInt()))
 
-        val scroll = ScrollView(this).apply {
-            isFillViewport = true
-        }
-
+        val scroll = ScrollView(this).apply { isFillViewport = true }
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding((22 * d).toInt(), (28 * d).toInt(), (22 * d).toInt(), (28 * d).toInt())
+            setPadding((22 * d).toInt(), (26 * d).toInt(), (22 * d).toInt(), (28 * d).toInt())
         }
 
-        val topBar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-
+        // Верхня панель
+        val topBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val brandBox = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
-
-        val logoTitle = TextView(this).apply {
-            text = "✦ Linoks"
-            setTextColor(Color.WHITE)
-            textSize = 24f
-            typeface = Typeface.DEFAULT_BOLD
-        }
-
+        val logoTitle = TextView(this).apply { text = "✦ Linoks"; setTextColor(Color.WHITE); textSize = 24f; typeface = Typeface.DEFAULT_BOLD }
         val aiBadge = TextView(this).apply {
-            text = "AI"
-            setTextColor(Color.parseColor("#8AB4F8"))
-            textSize = 11f
-            typeface = Typeface.DEFAULT_BOLD
+            text = "AI"; setTextColor(Color.parseColor("#8AB4F8")); textSize = 11f; typeface = Typeface.DEFAULT_BOLD
             setPadding((8 * d).toInt(), (3 * d).toInt(), (8 * d).toInt(), (3 * d).toInt())
             background = glassCard("#224285F4", "#554285F4", 10f)
         }
-
         brandBox.addView(logoTitle)
-        brandBox.addView(aiBadge, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { leftMargin = (8 * d).toInt() })
+        brandBox.addView(aiBadge, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { leftMargin = (8 * d).toInt() })
 
         val langBtn = TextView(this).apply {
-            text = if (isRu) "РУС" else "УКР"
-            setTextColor(Color.WHITE)
-            textSize = 13f
-            typeface = Typeface.DEFAULT_BOLD
+            text = if (isRu) "РУС" else "УКР"; setTextColor(Color.WHITE); textSize = 13f; typeface = Typeface.DEFAULT_BOLD
             setPadding((14 * d).toInt(), (8 * d).toInt(), (14 * d).toInt(), (8 * d).toInt())
             background = glassCard("#181B2A", "#33FFFFFF", 14f)
             setOnClickListener {
-                isRu = !isRu
-                prefs.edit().putString("lang", if (isRu) "ru" else "uk").apply()
-                renderUI()
-            }
-        }
-
-        val settingsIconBtn = TextView(this).apply {
-            text = "⚙"
-            setTextColor(Color.WHITE)
-            textSize = 18f
-            gravity = Gravity.CENTER
-            setPadding((13 * d).toInt(), (6 * d).toInt(), (13 * d).toInt(), (6 * d).toInt())
-            background = glassCard("#181B2A", "#33FFFFFF", 14f)
-            setOnClickListener { showSettingsDialog() }
-        }
-
-        topBar.addView(brandBox)
-        topBar.addView(langBtn, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { rightMargin = (8 * d).toInt() })
-        topBar.addView(settingsIconBtn)
-        content.addView(topBar)
-
-        val subtitle = TextView(this).apply {
-            text = if (isRu) "Мгновенные ответы поверх любого экрана" else "Миттєві відповіді поверх будь-якого екрана"
-            setTextColor(Color.parseColor("#88FFFFFF"))
-            textSize = 13f
-            setPadding(0, (6 * d).toInt(), 0, (24 * d).toInt())
-        }
-        content.addView(subtitle)
-
-        val powerCard = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setPadding((20 * d).toInt(), (28 * d).toInt(), (20 * d).toInt(), (28 * d).toInt())
-            background = glassCard("#11131F", "#2A6C8EFF", 28f)
-        }
-
-        val bigStartBtn = TextView(this).apply {
-            text = "✦"
-            setTextColor(Color.WHITE)
-            textSize = 36f
-            gravity = Gravity.CENTER
-            background = gradientBtn("#4285F4", "#8E54E9", 45f)
-            setOnClickListener {
+isRu = !isRu; prefs.edit().putString("lang", if (isRu) "ru" else "uk").apply(); renderUI()
+}
+}
+val settingsIconBtn = TextView(this).apply {
+text = "⚙"; setTextColor(Color.WHITE); textSize = 18f; gravity = Gravity.CENTER
+setPadding((13 * d).toInt(), (6 * d).toInt(), (13 * d).toInt(), (6 * d).toInt())
+background = glassCard("#181B2A", "#33FFFFFF", 14f)
+setOnClickListener { showSettingsDialog() }
+}
+topBar.addView(brandBox)
+topBar.addView(langBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { rightMargin = (8 * d).toInt() })
+topBar.addView(settingsIconBtn)
+content.addView(topBar)
+// Статус підписки
+val statusBadge = TextView(this).apply {
+text = statusText
+setTextColor(if (isActive) Color.parseColor("#81C995") else Color.parseColor("#F28B82"))
+textSize = 13f
+typeface = Typeface.DEFAULT_BOLD
+setPadding(0, (8 * d).toInt(), 0, (18 * d).toInt())
+}
+content.addView(statusBadge)
+// Центральна кнопка запуску
+val powerCard = LinearLayout(this).apply {
+orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+setPadding((20 * d).toInt(), (24 * d).toInt(), (20 * d).toInt(), (24 * d).toInt())
+background = glassCard("#11131F", if (isActive) "#2A6C8EFF" else "#33F28B82", 28f)
+}
+val bigStartBtn = TextView(this).apply {
+text = if (isActive) "✦" else "🔒"; setTextColor(Color.WHITE); textSize = 34f; gravity = Gravity.CENTER
+background = if (isActive) gradientBtn("#4285F4", "#8E54E9", 45f) else gradientBtn("#3A2026", "#26161A", 45f)
+setOnClickListener {
+val (canRun, _) = isSubscriptionActive()
+if (!canRun) {
+Toast.makeText(this@MainActivity, if (isRu) "Пробный период окончен! Активируйте подписку ниже." else "Пробний період закінчився! Активуйте підписку нижче.", Toast.LENGTH_LONG).show()
+return@setOnClickListener
+}
 val key = apiKeyInput.text.toString().trim()
 if (key.isEmpty()) {
 Toast.makeText(this@MainActivity, if (isRu) "Сначала вставьте API-ключ!" else "Спочатку вставте API-ключ!", Toast.LENGTH_SHORT).show()
@@ -259,8 +259,7 @@ return@setOnClickListener
 }
 prefs.edit().putString("api_key", key).apply()
 if (!Settings.canDrawOverlays(this@MainActivity)) {
-val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
-startActivity(intent)
+startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
 Toast.makeText(this@MainActivity, if (isRu) "Разрешите показ поверх окон" else "Дозвольте показ поверх вікон", Toast.LENGTH_LONG).show()
 return@setOnClickListener
 }
@@ -269,85 +268,99 @@ screenCaptureLauncher.launch(mpm.createScreenCaptureIntent())
 }
 }
 val startLabel = TextView(this).apply {
-text = if (isRu) "Запустить ассистента" else "Запустити асистента"
-setTextColor(Color.WHITE)
-textSize = 18f
-typeface = Typeface.DEFAULT_BOLD
-gravity = Gravity.CENTER
-setPadding(0, (16 * d).toInt(), 0, (4 * d).toInt())
+text = if (isActive) (if (isRu) "Запустить ассистента" else "Запустити асистента") else (if (isRu) "Доступ заблокирован" else "Доступ заблоковано")
+setTextColor(Color.WHITE); textSize = 18f; typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER
+setPadding(0, (14 * d).toInt(), 0, (4 * d).toInt())
 }
-val startHint = TextView(this).apply {
-text = if (isRu) "Нажмите на круг, чтобы активировать оверлей" else "Натисніть на коло, щоб увімкнути оверлей"
-setTextColor(Color.parseColor("#77FFFFFF"))
-textSize = 12f
-gravity = Gravity.CENTER
-}
-powerCard.addView(bigStartBtn, LinearLayout.LayoutParams((86 * d).toInt(), (86 * d).toInt()))
+powerCard.addView(bigStartBtn, LinearLayout.LayoutParams((82 * d).toInt(), (82 * d).toInt()))
 powerCard.addView(startLabel)
-powerCard.addView(startHint)
 content.addView(powerCard)
+// Картка API-ключа
 val keyCard = LinearLayout(this).apply {
 orientation = LinearLayout.VERTICAL
-setPadding((18 * d).toInt(), (18 * d).toInt(), (18 * d).toInt(), (18 * d).toInt())
+setPadding((18 * d).toInt(), (16 * d).toInt(), (18 * d).toInt(), (16 * d).toInt())
 background = glassCard("#11131F", "#22FFFFFF", 24f)
 }
-val keyTitle = TextView(this).apply {
-text = "API Ключ Gemini"
-setTextColor(Color.WHITE)
-textSize = 15f
-typeface = Typeface.DEFAULT_BOLD
-}
+val keyTitle = TextView(this).apply { text = "API Ключ Gemini"; setTextColor(Color.WHITE); textSize = 15f; typeface = Typeface.DEFAULT_BOLD }
 apiKeyInput = EditText(this).apply {
 hint = "AQ.Ab8RN6... / AIzaSy..."
-setHintTextColor(Color.parseColor("#44FFFFFF"))
-setTextColor(Color.WHITE)
-textSize = 14f
-setSingleLine(true)
+setHintTextColor(Color.parseColor("#44FFFFFF")); setTextColor(Color.WHITE); textSize = 14f; setSingleLine(true)
 setText(prefs.getString("api_key", ""))
-setPadding((14 * d).toInt(), (13 * d).toInt(), (14 * d).toInt(), (13 * d).toInt())
+setPadding((14 * d).toInt(), (12 * d).toInt(), (14 * d).toInt(), (12 * d).toInt())
 background = glassCard("#0A0B12", "#26FFFFFF", 16f)
 }
 val getKeyBtn = TextView(this).apply {
 text = if (isRu) "⚡ Создать бесплатный ключ (в 1 клик) →" else "⚡ Створити безкоштовний ключ (в 1 клік) →"
-setTextColor(Color.parseColor("#8AB4F8"))
-textSize = 13f
-typeface = Typeface.DEFAULT_BOLD
-gravity = Gravity.CENTER
-setPadding((12 * d).toInt(), (11 * d).toInt(), (12 * d).toInt(), (11 * d).toInt())
+setTextColor(Color.parseColor("#8AB4F8")); textSize = 13f; typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER
+setPadding((12 * d).toInt(), (10 * d).toInt(), (12 * d).toInt(), (10 * d).toInt())
 background = glassCard("#182038", "#448AB4F8", 14f)
 setOnClickListener {
 val host = "aistudio.google" + ".com"
-val targetUrl = "https://$host/apikey"
-try {
-startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)))
-} catch (_: Exception) {
-Toast.makeText(this@MainActivity, targetUrl, Toast.LENGTH_LONG).show()
-}
+try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://$host/apikey"))) } catch (_: Exception) {}
 }
 }
 keyCard.addView(keyTitle)
-keyCard.addView(apiKeyInput, LinearLayout.LayoutParams(
-LinearLayout.LayoutParams.MATCH_PARENT,
-LinearLayout.LayoutParams.WRAP_CONTENT
-).apply { topMargin = (12 * d).toInt() })
-keyCard.addView(getKeyBtn, LinearLayout.LayoutParams(
-LinearLayout.LayoutParams.MATCH_PARENT,
-LinearLayout.LayoutParams.WRAP_CONTENT
-).apply { topMargin = (12 * d).toInt() })
-content.addView(keyCard, LinearLayout.LayoutParams(
-LinearLayout.LayoutParams.MATCH_PARENT,
-LinearLayout.LayoutParams.WRAP_CONTENT
-).apply { topMargin = (16 * d).toInt() })
-val bottomRow = LinearLayout(this).apply {
-orientation = LinearLayout.HORIZONTAL
+keyCard.addView(apiKeyInput, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = (10 * d).toInt() })
+keyCard.addView(getKeyBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = (10 * d).toInt() })
+content.addView(keyCard, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = (14 * d).toInt() })
+// Картка Коду безпеки та активації підписки
+val subCard = LinearLayout(this).apply {
+orientation = LinearLayout.VERTICAL
+setPadding((18 * d).toInt(), (16 * d).toInt(), (18 * d).toInt(), (16 * d).toInt())
+background = glassCard("#11131F", "#22FFFFFF", 24f)
 }
+val secCode = "LNK-${getSecurityCode()}"
+val secRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+val secLabel = TextView(this).apply {
+text = (if (isRu) "Код безопасности: " else "Код безпеки: ") + secCode
+setTextColor(Color.parseColor("#E8EAED")); textSize = 14f; typeface = Typeface.DEFAULT_BOLD
+layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+}
+val copySecBtn = TextView(this).apply {
+text = if (isRu) "Копировать" else "Копіювати"
+setTextColor(Color.parseColor("#8AB4F8")); textSize = 12f; typeface = Typeface.DEFAULT_BOLD
+setPadding((12 * d).toInt(), (6 * d).toInt(), (12 * d).toInt(), (6 * d).toInt())
+background = glassCard("#182038", "#448AB4F8", 12f)
+setOnClickListener {
+val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+cm.setPrimaryClip(ClipData.newPlainText("SecurityCode", secCode))
+Toast.makeText(this@MainActivity, if (isRu) "Код скопирован!" else "Код скопійовано!", Toast.LENGTH_SHORT).show()
+}
+}
+secRow.addView(secLabel)
+secRow.addView(copySecBtn)
+val promoRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+val promoInput = EditText(this).apply {
+hint = if (isRu) "Ключ активации (PRO-...)" else "Ключ активації (PRO-...)"
+setHintTextColor(Color.parseColor("#44FFFFFF")); setTextColor(Color.WHITE); textSize = 14f; setSingleLine(true)
+setPadding((14 * d).toInt(), (11 * d).toInt(), (14 * d).toInt(), (11 * d).toInt())
+background = glassCard("#0A0B12", "#26FFFFFF", 14f)
+layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+}
+val activateBtn = TextView(this).apply {
+text = "OK"; setTextColor(Color.BLACK); textSize = 14f; typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER
+setPadding((18 * d).toInt(), (11 * d).toInt(), (18 * d).toInt(), (11 * d).toInt())
+background = glassCard("#81C995", "#81C995", 14f)
+setOnClickListener {
+if (tryActivateKey(promoInput.text.toString())) {
+Toast.makeText(this@MainActivity, if (isRu) "PRO активирован на 30 дней!" else "PRO активовано на 30 днів!", Toast.LENGTH_SHORT).show()
+renderUI()
+} else {
+Toast.makeText(this@MainActivity, if (isRu) "Неверный ключ" else "Невірний ключ", Toast.LENGTH_SHORT).show()
+}
+}
+}
+promoRow.addView(promoInput)
+promoRow.addView(activateBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { leftMargin = (8 * d).toInt() })
+subCard.addView(secRow)
+subCard.addView(promoRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = (12 * d).toInt() })
+content.addView(subCard, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = (14 * d).toInt() })
+// Нижній ряд кнопок
+val bottomRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
 val stopBtn = TextView(this).apply {
 text = if (isRu) "⏹  Остановить" else "⏹  Зупинити"
-setTextColor(Color.parseColor("#F28B82"))
-textSize = 14f
-typeface = Typeface.DEFAULT_BOLD
-gravity = Gravity.CENTER
-setPadding((14 * d).toInt(), (16 * d).toInt(), (14 * d).toInt(), (16 * d).toInt())
+setTextColor(Color.parseColor("#F28B82")); textSize = 14f; typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER
+setPadding((14 * d).toInt(), (15 * d).toInt(), (14 * d).toInt(), (15 * d).toInt())
 background = glassCard("#181115", "#33F28B82", 18f)
 setOnClickListener {
 stopService(Intent(this@MainActivity, FloatingService::class.java))
@@ -356,20 +369,14 @@ Toast.makeText(this@MainActivity, if (isRu) "Остановлено" else "Зу�
 }
 val settingsBtn = TextView(this).apply {
 text = if (isRu) "⚙  Настройки" else "⚙  Налаштування"
-setTextColor(Color.WHITE)
-textSize = 14f
-typeface = Typeface.DEFAULT_BOLD
-gravity = Gravity.CENTER
-setPadding((14 * d).toInt(), (16 * d).toInt(), (14 * d).toInt(), (16 * d).toInt())
+setTextColor(Color.WHITE); textSize = 14f; typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER
+setPadding((14 * d).toInt(), (15 * d).toInt(), (14 * d).toInt(), (15 * d).toInt())
 background = glassCard("#141622", "#26FFFFFF", 18f)
 setOnClickListener { showSettingsDialog() }
 }
 bottomRow.addView(stopBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = (8 * d).toInt() })
 bottomRow.addView(settingsBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = (8 * d).toInt() })
-content.addView(bottomRow, LinearLayout.LayoutParams(
-LinearLayout.LayoutParams.MATCH_PARENT,
-LinearLayout.LayoutParams.WRAP_CONTENT
-).apply { topMargin = (16 * d).toInt() })
+content.addView(bottomRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = (14 * d).toInt() })
 scroll.addView(content)
 rootFrame.addView(scroll)
 setContentView(rootFrame)
